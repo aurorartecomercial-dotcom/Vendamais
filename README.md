@@ -194,3 +194,7 @@ O módulo Contabilidade inclui uma preparação assistida do encerramento anual:
 
 ### Etapa 15 — Demonstrações financeiras
 A versão inclui demonstrações preliminares ligadas ao balancete acumulado. Consulte `docs/ETAPA-15-DEMONSTRACOES-FINANCEIRAS.md` para limites e procedimento de instalação. Os relatórios não são demonstrações oficiais certificadas.
+
+
+## Tesouraria — caixa físico e banco/TPA
+A área **Caixa & turnos** apresenta agora os saldos separados de caixa físico e banco/TPA. Antes de confiar nos saldos, o Administrador deve definir uma vez os saldos iniciais reais da loja (contagem da gaveta e saldo consultado no banco). As vendas em dinheiro aumentam o caixa; vendas por Multicaixa/TPA aumentam o banco; transferências entre contas não alteram o total nem o lucro. Consultar `docs/ETAPA-16-TESOURARIA-CAIXA-BANCO.md` para o procedimento e cuidados.

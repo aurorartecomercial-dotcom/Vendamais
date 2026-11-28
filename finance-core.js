@@ -64,9 +64,17 @@
     return roundMoney((values || []).reduce((total, value) => total + Number(value || 0), 0));
   }
 
+  function splitPaymentImpact(amountValue, payment) {
+    const amount = roundMoney(Number(amountValue || 0));
+    const method = String(payment || '').trim().toLowerCase();
+    if (['multicaixa', 'tpa', 'transferência', 'transferencia', 'banco'].includes(method)) return { cash: 0, bank: amount };
+    if (['crédito', 'credito'].includes(method)) return { cash: 0, bank: 0 };
+    return { cash: amount, bank: 0 };
+  }
+
   function summarizeJournal(entries) {
     const rows = Array.isArray(entries) ? entries : [];
-    return { count: rows.length, cash: sumMoney(rows.map(row => row.cashImpact)), profit: sumMoney(rows.map(row => row.profitImpact)), inventory: sumMoney(rows.map(row => row.inventoryImpact)), receivable: sumMoney(rows.map(row => row.receivableImpact)), payable: sumMoney(rows.map(row => row.liabilityImpact)) };
+    return { count: rows.length, cash: sumMoney(rows.map(row => row.cashAccountImpact ?? row.cashImpact)), bank: sumMoney(rows.map(row => row.bankAccountImpact || 0)), profit: sumMoney(rows.map(row => row.profitImpact)), inventory: sumMoney(rows.map(row => row.inventoryImpact)), receivable: sumMoney(rows.map(row => row.receivableImpact)), payable: sumMoney(rows.map(row => row.liabilityImpact)) };
   }
 
   function hasActualFixedExpense(expenses, locationId, categories, monthKey) {
@@ -76,5 +84,5 @@
     return (expenses || []).some(expense => expense.locationId === locationId && categories.includes(expense.category) && expense.costType === 'Fixo' && expense.coversConfiguredCost !== false && expense.occurrenceDate >= monthStart && expense.occurrenceDate <= monthEnd);
   }
 
-  root.VendaMaisFinance = Object.freeze({ roundMoney, calculateSaleTotals, calculateCartTotals, validateSettlement, prorateMonthlyCost, sumMoney, summarizeJournal, finiteNonNegative, hasActualFixedExpense, weightedAverageCost });
+  root.VendaMaisFinance = Object.freeze({ roundMoney, splitPaymentImpact, calculateSaleTotals, calculateCartTotals, validateSettlement, prorateMonthlyCost, sumMoney, summarizeJournal, finiteNonNegative, hasActualFixedExpense, weightedAverageCost });
 })(typeof window !== 'undefined' ? window : globalThis);

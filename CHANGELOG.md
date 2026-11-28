@@ -1,4 +1,12 @@
-## Etapa 15 — Demonstrações financeiras preliminares
+# Changelog
+
+## 2026-11-28 — Etapa 16: Tesouraria (caixa físico e banco/TPA)
+- Separação dos impactos financeiros por caixa físico e banco/TPA.
+- Saldos iniciais independentes por loja, com data de corte para não somar novamente o histórico anterior.
+- Registo de entradas/saídas manuais de tesouraria e transferências internas sem impacto no lucro.
+- Diário financeiro actualizado para mostrar caixa físico e banco em colunas separadas.
+- Compatibilidade com o diário financeiro anterior mantida; sem migração SQL.
+
 - Integra balanço patrimonial e capital próprio com o balancete acumulado (abertura + movimentos do exercício).
 - Apresenta demonstração de resultados por natureza com detalhe de rendimentos e gastos no período filtrado.
 - Acrescenta demonstração simplificada das alterações no capital próprio e controlo da equação patrimonial.

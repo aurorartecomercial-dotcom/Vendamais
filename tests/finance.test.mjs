@@ -77,5 +77,12 @@ test('diário financeiro separa caixa, lucro, estoque e dívidas', () => {
     { cashImpact: -1200, profitImpact: -1200, inventoryImpact: 0, receivableImpact: 0, liabilityImpact: 0 },
     { cashImpact: 0, profitImpact: 0, inventoryImpact: 8000, receivableImpact: 0, liabilityImpact: 8000 }
   ]);
-  assert.deepEqual(summary, { count: 3, cash: -6200, profit: -1200, inventory: 8000, receivable: 0, payable: 3000 });
+  assert.deepEqual(summary, { count: 3, cash: -6200, bank: 0, profit: -1200, inventory: 8000, receivable: 0, payable: 3000 });
+});
+
+test('separa recebimentos em dinheiro, TPA e crédito entre caixa e banco', () => {
+  assert.deepEqual(finance.splitPaymentImpact(2500, 'Dinheiro'), { cash: 2500, bank: 0 });
+  assert.deepEqual(finance.splitPaymentImpact(4500, 'Multicaixa'), { cash: 0, bank: 4500 });
+  assert.deepEqual(finance.splitPaymentImpact(1200, 'TPA'), { cash: 0, bank: 1200 });
+  assert.deepEqual(finance.splitPaymentImpact(900, 'Crédito'), { cash: 0, bank: 0 });
 });
