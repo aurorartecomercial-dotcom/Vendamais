@@ -187,6 +187,7 @@
         <article class="panel" id="treasuryPanel"></article>
         <div class="metric-grid compact" id="cashMetrics"></div>
         <div class="dashboard-grid"><article class="panel form-card"><div class="panel-head"><div><h3 id="cashSessionTitle">Nenhum caixa aberto</h3><p id="cashSessionInfo">Abra um turno antes de efectuar vendas.</p></div></div><div id="cashSummary" class="summary-list"></div></article><article class="panel recent-panel"><div class="panel-head"><div><h3>Movimentos do turno</h3><p>Entradas e saídas de dinheiro</p></div></div><div class="table-wrap"><table><thead><tr><th>Hora</th><th>Tipo</th><th>Descrição</th><th>Valor</th><th>Operador</th></tr></thead><tbody id="cashMovementsTable"></tbody></table></div></article></div>
+        <article class="panel table-panel"><div class="panel-head"><div><h3>Histórico de fechos de caixa</h3><p>Últimos 12 turnos fechados nesta loja, com valor esperado, contado e diferença.</p></div></div><div class="table-wrap"><table><thead><tr><th>Abertura</th><th>Operador</th><th>Fundo inicial</th><th>Esperado</th><th>Contado</th><th>Diferença</th><th>Estado</th></tr></thead><tbody id="cashSessionHistoryTable"></tbody></table></div></article>
       </section>
 
       <section class="view" id="documentsView">
@@ -271,6 +272,7 @@
   <script src="opening-balances.js"></script>
   <script src="fiscal-year-close.js"></script>
   <script src="financial-statements.js"></script>
+  <script src="treasury-core.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

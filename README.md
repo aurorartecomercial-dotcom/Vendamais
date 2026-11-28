@@ -198,3 +198,7 @@ A versão inclui demonstrações preliminares ligadas ao balancete acumulado. Co
 
 ## Tesouraria — caixa físico e banco/TPA
 A área **Caixa & turnos** apresenta agora os saldos separados de caixa físico e banco/TPA. Antes de confiar nos saldos, o Administrador deve definir uma vez os saldos iniciais reais da loja (contagem da gaveta e saldo consultado no banco). As vendas em dinheiro aumentam o caixa; vendas por Multicaixa/TPA aumentam o banco; transferências entre contas não alteram o total nem o lucro. Consultar `docs/ETAPA-16-TESOURARIA-CAIXA-BANCO.md` para o procedimento e cuidados.
+
+
+### Etapa 17 — Fecho de caixa e reconciliação bancária
+A área **Caixa & turnos** mantém a contagem física no fecho de cada turno e apresenta o histórico dos últimos fechos. A tesouraria permite comparar o saldo bancário calculado pelo VendaMais com o saldo consultado no banco, guardando a diferença e o responsável sem criar movimentos financeiros automáticos. Uma diferença deve ser investigada (por exemplo, TPA ainda não liquidado, comissão ou movimento não registado); não deve ser corrigida com uma entrada/saída fictícia. A reconciliação é manual e não consulta o banco/TPA automaticamente. Consulte `docs/ETAPA-17-FECHO-CAIXA-RECONCILIACAO.md`.

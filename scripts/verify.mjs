@@ -27,6 +27,7 @@ const requiredFiles = [
   'supabase/2026-11-discount-approval.sql',
   'supabase/2026-11-erp-modular-access-restaurant.sql',
   'financial-statements.js',
+  'treasury-core.js',
   'tests/financial-statements.test.mjs',
   'tests/finance.test.mjs',
   'tests/saft-preparation.test.mjs',
@@ -142,6 +143,8 @@ if (!app.includes('STORAGE_VERSION')) failures.push('Versão de dados não encon
 if (!app.includes('customerSnapshot')) failures.push('Cópia dos dados do cliente não encontrada.');
 if (!app.includes('creditLimit')) failures.push('Controlo de crédito de cliente não encontrado.');
 if (!app.includes('cashSessions')) failures.push('Controlo de caixa não encontrado.');
+if (!app.includes('treasuryReconciliationModal') || !app.includes('treasuryReconciliations') || !html.includes('id="cashSessionHistoryTable"')) failures.push('Reconciliação bancária ou histórico de fechos em falta.');
+if (!html.includes('treasury-core.js') || !app.includes('calculateBankReconciliation')) failures.push('Núcleo de cálculo da reconciliação bancária não carregado.');
 if (!app.includes('expensePayments') || !app.includes('data-expense-action')) failures.push('Liquidação e histórico de despesas a crédito não encontrados.');
 if (!app.includes('coversConfiguredCost')) failures.push('Prevenção explícita de dupla contagem dos custos fixos não encontrada.');
 if (!app.includes('auditLog')) failures.push('Auditoria operacional não encontrada.');

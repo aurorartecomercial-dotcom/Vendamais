@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-29 — Etapa 17: Fecho de caixa e reconciliação bancária
+- Histórico dos últimos fechos por loja, com valores esperado, contado e diferenças.
+- Conferência manual do saldo bancário contra o saldo registado no VendaMais, com histórico, responsável e motivo.
+- A conferência não cria receitas/despesas nem altera automaticamente os saldos.
+- Correcção do cálculo do fecho para considerar o montante efectivamente pago em vendas a dinheiro, não o total da venda quando existe saldo em dívida.
+
 ## 2026-11-28 — Etapa 16: Tesouraria (caixa físico e banco/TPA)
 - Separação dos impactos financeiros por caixa físico e banco/TPA.
 - Saldos iniciais independentes por loja, com data de corte para não somar novamente o histórico anterior.
