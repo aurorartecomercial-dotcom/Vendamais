@@ -33,6 +33,7 @@
         <button class="nav-link" data-view="customers"><i>♙</i> Clientes</button>
         <button class="nav-link" data-view="suppliers"><i>♧</i> Fornecedores</button>
         <button class="nav-link" data-view="purchases"><i>⊞</i> Compras</button>
+        <button class="nav-link" data-view="debts"><i>◷</i> Contas a receber/pagar</button>
         <button class="nav-link" data-view="hr"><i>♙</i> Recursos humanos</button>
         <div class="nav-label" data-nav-group="analysis">Análise</div>
         <button class="nav-link" data-view="accounting"><i>▤</i> Contabilidade</button>
@@ -173,6 +174,13 @@
         <div class="section-head"><div><h2>Compras e entradas</h2><p>Registe compras para actualizar o stock automaticamente.</p></div><div class="inline-actions"><button class="btn secondary" id="suggestPurchase">↗ Sugerir reposição</button><button class="btn primary" id="newPurchase">＋ Registar compra</button></div></div>
         <div class="metric-grid compact" id="purchaseMetrics"></div>
         <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Referência</th><th>Data</th><th>Fornecedor</th><th>Produtos</th><th>Total</th><th>Pagamento</th></tr></thead><tbody id="purchasesTable"></tbody></table></div></div>
+      </section>
+
+      <section class="view" id="debtsView">
+        <div class="section-head"><div><h2>Contas a receber e a pagar</h2><p>Acompanhe dívidas de clientes, fornecedores e despesas num único lugar.</p></div></div>
+        <div class="metric-grid compact" id="debtMetrics"></div>
+        <article class="panel table-panel"><div class="panel-head"><div><h3>Documentos em aberto</h3><p>Os saldos vêm dos documentos originais. Os pagamentos continuam registados nos respectivos módulos.</p></div></div><div class="table-wrap"><table><thead><tr><th>Tipo</th><th>Documento</th><th>Cliente / fornecedor</th><th>Vencimento</th><th>Estado</th><th>Saldo</th><th>Acção</th></tr></thead><tbody id="debtsTable"></tbody></table></div></article>
+        <p class="report-help">Atenção: esta área não cria novas dívidas nem lança pagamentos duplicados. Para receber, pagar ou consultar o histórico, use a acção do documento.</p>
       </section>
 
       <section class="view" id="cashView">

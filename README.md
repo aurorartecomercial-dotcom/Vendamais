@@ -213,3 +213,8 @@ Consulte `docs/ETAPA-18-AUDITORIA-FINANCEIRA.md` e execute `supabase/2026-11-aud
 Inclui módulo local de RH com cadastro de funcionários por loja, departamento/cargo, salário base, estado, registo diário de presença e histórico de pagamentos (salário, adiantamento, prémio e outros). O acesso ao módulo depende de o Administrador activar “Recursos humanos” em Módulos ERP. O cadastro/edição de funcionários é exclusivo do Administrador; Gerente pode consultar e registar presenças/pagamentos.
 
 Os pagamentos de RH são registos operacionais e **não criam automaticamente despesas contabilísticas**. Para reconhecer o custo salarial nos relatórios, deve ser feito o lançamento contabilístico/despesa correspondente uma única vez, evitando duplicação. Nesta etapa, os dados seguem o mecanismo de armazenamento/sincronização já existente do VendaMais; não há migração SQL nova.
+
+
+## Etapa 20 — Contas a receber e a pagar
+
+Foi adicionada uma área consolidada para acompanhar saldos em aberto de vendas a crédito, compras a crédito e despesas parcialmente pagas. A lista mostra entidade, vencimento, saldo e sinalização de atraso, considerando a loja seleccionada. As acções encaminham para os fluxos existentes de recebimento de cliente, pagamento a fornecedor e liquidação de despesa. Não foi criada uma segunda tabela de dívidas nem um novo lançamento financeiro: os documentos e pagamentos originais continuam a ser a fonte dos saldos, evitando duplicação no caixa, banco e contabilidade.

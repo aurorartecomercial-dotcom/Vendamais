@@ -327,8 +327,8 @@ const MODULE_CATALOG = Object.freeze([
   { id: 'health', name: 'Gestão hospitalar', description: 'Pacientes, consultas, agenda e gestão clínica.', icon: '🏥', status: 'planned' }
 ]);
 const ROLE_VIEWS = {
-  Administrador: ['modules', 'admin', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'cash', 'documents', 'reports', 'accounting', 'settings', 'restaurant', 'hr'],
-  Gerente: ['modules', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'cash', 'documents', 'reports', 'accounting', 'restaurant', 'hr'],
+  Administrador: ['modules', 'admin', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'settings', 'restaurant', 'hr'],
+  Gerente: ['modules', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'restaurant', 'hr'],
   Vendedor: ['modules', 'dashboard', 'pos', 'cash', 'documents']
 };
 function canManage() { return currentUser?.role === 'Administrador' || currentUser?.role === 'Gerente'; }
@@ -360,7 +360,7 @@ function salesBetween(start, end) { return data.sales.filter(sale => { const tim
 function monthStart() { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`; }
 
 function setTitle(view) {
-  const titles = { modules: 'Módulos ERP', accounting: 'Contabilidade', admin: 'Painel administrativo', restaurant: 'Restaurante e bares', dashboard: isAdministrator() ? 'Visão geral' : 'Área operacional', pos: 'Nova venda', products: 'Produtos & stock', inventory: 'Inventário', customers: 'Clientes', suppliers: 'Fornecedores', purchases: 'Compras', cash: 'Caixa & turnos', documents: 'Documentos comerciais', reports: 'Balanço & relatórios', settings: 'Definições', hr: 'Recursos humanos' };
+  const titles = { modules: 'Módulos ERP', accounting: 'Contabilidade', admin: 'Painel administrativo', restaurant: 'Restaurante e bares', dashboard: isAdministrator() ? 'Visão geral' : 'Área operacional', pos: 'Nova venda', products: 'Produtos & stock', inventory: 'Inventário', customers: 'Clientes', suppliers: 'Fornecedores', purchases: 'Compras', debts: 'Contas a receber e a pagar', cash: 'Caixa & turnos', documents: 'Documentos comerciais', reports: 'Balanço & relatórios', settings: 'Definições', hr: 'Recursos humanos' };
   $('#viewTitle').textContent = titles[view];
 }
 function canAccessView(view) {
@@ -388,7 +388,7 @@ function applyRoleInterface() {
   if (dashboardLink) dashboardLink.innerHTML = `<i>▦</i> ${isAdministrator() ? 'Visão geral' : 'Área operacional'}`;
   const navigationGroups = {
     operations: ['dashboard', 'pos', 'cash', 'documents', 'restaurant'],
-    management: ['products', 'inventory', 'customers', 'suppliers', 'purchases', 'hr'],
+    management: ['products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'hr'],
     analysis: ['reports', 'accounting'],
     administration: ['admin', 'settings']
   };
@@ -431,6 +431,7 @@ function renderView(view) {
   if (view === 'customers') renderCustomers();
   if (view === 'suppliers') renderSuppliers();
   if (view === 'purchases') renderPurchases();
+  if (view === 'debts') renderDebts();
   if (view === 'cash') renderCash();
   if (view === 'documents') renderDocuments();
   if (view === 'reports') renderReports();
@@ -805,6 +806,35 @@ function filterCustomers() { const search = $('.filter-input[data-table="custome
 
 function renderSuppliers() { filterSuppliers(); }
 function filterSuppliers() { const search = $('.filter-input[data-table="suppliers"]').value.trim().toLowerCase(); const suppliers = data.suppliers.filter(supplier => !search || `${supplier.name} ${supplier.phone} ${supplier.nif}`.toLowerCase().includes(search)); $('#suppliersTable').innerHTML = suppliers.length ? suppliers.sort((a,b) => a.name.localeCompare(b.name)).map(supplier => { const purchases = data.purchases.filter(purchase => purchase.supplierId === supplier.id); return `<tr><td><b>${escapeHtml(supplier.name)}</b><br><small class="muted">${escapeHtml(supplier.email || 'Sem e-mail')}</small></td><td>${escapeHtml(supplier.phone || '—')}</td><td>${escapeHtml(supplier.nif || '—')}</td><td>${escapeHtml(supplier.address || '—')}</td><td>${purchases.length} compra${purchases.length === 1 ? '' : 's'}</td><td><button class="action-btn" data-supplier-action="edit" data-id="${supplier.id}">Editar</button></td></tr>`; }).join('') : emptyRow(6, 'Nenhum fornecedor encontrado.'); }
+
+function renderDebts() {
+  const locationId = currentLocationId();
+  const today = dateISO(0);
+  const rows = [];
+  for (const sale of data.sales || []) {
+    const balance = saleBalanceDue(sale);
+    if (balance <= 0 || sale.status === 'Devolvida' || (sale.locationId && sale.locationId !== locationId)) continue;
+    rows.push({ type: 'Receber', id: sale.id, ref: sale.reference || 'Venda', party: saleCustomerName(sale), due: sale.dueDate || String(sale.date || '').slice(0,10), balance, overdue: Boolean((sale.dueDate || String(sale.date || '').slice(0,10)) && (sale.dueDate || String(sale.date || '').slice(0,10)) < today), source: 'sale' });
+  }
+  for (const purchase of data.purchases || []) {
+    const balance = Math.max(0, Number(purchase.balanceDue || 0));
+    if (balance <= 0 || (purchase.locationId && purchase.locationId !== locationId)) continue;
+    const due = purchase.dueDate || String(purchase.date || '').slice(0,10);
+    rows.push({ type: 'Pagar', id: purchase.id, ref: purchase.reference || 'Compra', party: supplierById(purchase.supplierId)?.name || 'Fornecedor removido', due, balance, overdue: Boolean(due && due < today), source: 'purchase' });
+  }
+  for (const expense of data.expenses || []) {
+    const balance = Math.max(0, Number(expense.balanceDue || 0));
+    if (balance <= 0 || (expense.locationId && expense.locationId !== locationId)) continue;
+    const due = expense.dueDate || String(expense.date || '').slice(0,10);
+    rows.push({ type: 'Pagar', id: expense.id, ref: expense.description || 'Despesa', party: expense.category || 'Despesa', due, balance, overdue: Boolean(due && due < today), source: 'expense' });
+  }
+  rows.sort((a,b) => Number(b.overdue)-Number(a.overdue) || String(a.due || '9999').localeCompare(String(b.due || '9999')));
+  const receivable = sum(rows.filter(x=>x.source==='sale'),x=>x.balance);
+  const payable = sum(rows.filter(x=>x.source!=='sale'),x=>x.balance);
+  const overdue = sum(rows.filter(x=>x.overdue),x=>x.balance);
+  $('#debtMetrics').innerHTML = [['Total a receber',money(receivable),`${rows.filter(x=>x.source==='sale').length} documentos`],['Total a pagar',money(payable),`${rows.filter(x=>x.source!=='sale').length} documentos`],['Vencido',money(overdue),`${rows.filter(x=>x.overdue).length} documentos em atraso`]].map(([label,value,hint])=>`<article class="metric-card"><div class="metric-top"><span>${label}</span></div><div class="value">${value}</div><div class="hint">${hint}</div></article>`).join('');
+  $('#debtsTable').innerHTML = rows.length ? rows.map(item=>`<tr><td><span class="status ${item.source==='sale'?'completed':'pending'}">${item.type}</span></td><td><b>${escapeHtml(item.ref)}</b></td><td>${escapeHtml(item.party)}</td><td>${item.due ? shortDate(item.due) : '—'}</td><td><span class="status ${item.overdue?'danger':'pending'}">${item.overdue?'Em atraso':'Pendente'}</span></td><td class="money"><b>${money(item.balance)}</b></td><td><button class="action-btn" data-debt-action="${item.source}" data-id="${item.id}">${item.source==='sale'?'Receber':item.source==='purchase'?'Pagar':'Liquidar'}</button></td></tr>`).join('') : '<tr><td colspan="7">Não existem contas em aberto neste local.</td></tr>';
+}
 
 function renderPurchases() {
   const start = monthStart(); const monthly = data.purchases.filter(purchase => purchase.date >= start); const total = sum(monthly, purchase => purchase.total); const open = data.purchases.filter(purchase => Number(purchase.balanceDue || 0) > 0);
@@ -2248,6 +2278,7 @@ document.addEventListener('click', event => {
   if (event.target.closest('#newPurchase')) return purchaseModal();
   if (event.target.closest('#suggestPurchase')) { const low = data.products.filter(product => stockAt(product) <= product.minStock); return low.length ? purchaseModal(low) : notify('Nenhum produto está abaixo do limite de reposição neste local.'); }
   const purchaseAction = event.target.closest('[data-purchase-action]'); if (purchaseAction) return supplierPaymentModal(data.purchases.find(purchase => purchase.id === purchaseAction.dataset.id));
+  const debtAction = event.target.closest('[data-debt-action]'); if (debtAction) { const item = data[debtAction.dataset.debtAction === 'sale' ? 'sales' : debtAction.dataset.debtAction === 'purchase' ? 'purchases' : 'expenses']?.find(row => row.id === debtAction.dataset.id); if (debtAction.dataset.debtAction === 'sale') return receivePaymentModal(customerById(item?.customerId) || { id: item?.customerId, name: saleCustomerName(item) }); if (debtAction.dataset.debtAction === 'purchase') return supplierPaymentModal(item); return expensePaymentModal(item); }
   const expenseEdit = event.target.closest('[data-expense-edit]'); if (expenseEdit) return editExpenseClassificationModal(data.expenses.find(expense => expense.id === expenseEdit.dataset.id));
   const expenseAction = event.target.closest('[data-expense-action]'); if (expenseAction) return expensePaymentModal(data.expenses.find(expense => expense.id === expenseAction.dataset.id));
   if (event.target.closest('#cashPrimaryAction')) return currentCashSession() ? cashCloseModal() : cashOpenModal();
