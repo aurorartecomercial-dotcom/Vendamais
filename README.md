@@ -206,3 +206,10 @@ A área **Caixa & turnos** mantém a contagem física no fecho de cada turno e a
 
 ## Etapa 18 — Auditoria
 Consulte `docs/ETAPA-18-AUDITORIA-FINANCEIRA.md` e execute `supabase/2026-11-audit-trail-etapa18.sql` no SQL Editor para activar os metadados de auditoria central.
+
+
+## Etapa 19 — Recursos humanos
+
+Inclui módulo local de RH com cadastro de funcionários por loja, departamento/cargo, salário base, estado, registo diário de presença e histórico de pagamentos (salário, adiantamento, prémio e outros). O acesso ao módulo depende de o Administrador activar “Recursos humanos” em Módulos ERP. O cadastro/edição de funcionários é exclusivo do Administrador; Gerente pode consultar e registar presenças/pagamentos.
+
+Os pagamentos de RH são registos operacionais e **não criam automaticamente despesas contabilísticas**. Para reconhecer o custo salarial nos relatórios, deve ser feito o lançamento contabilístico/despesa correspondente uma única vez, evitando duplicação. Nesta etapa, os dados seguem o mecanismo de armazenamento/sincronização já existente do VendaMais; não há migração SQL nova.

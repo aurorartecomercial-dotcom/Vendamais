@@ -219,13 +219,13 @@ function blankData(previous = {}) {
     : [{ id: 'loc_main', name: 'Loja principal', type: 'Loja', address: '', active: true, colorId: 'esmeralda', fixedCosts: { ...zeroCosts } }];
   const admin = (Array.isArray(previous.users) ? previous.users : []).find(user => user.role === 'Administrador' && user.active);
   const users = admin ? [{ ...admin, locationId: locations[0].id, pinMustChange: true }] : [{ id: 'u_admin', name: 'Administrador', initials: 'AD', role: 'Administrador', active: true, pin: '0000', pinMustChange: true, locationId: locations[0].id }];
-  return { meta: { schemaVersion: STORAGE_VERSION, lastUpdated: new Date().toISOString() }, settings, locations, products: [], customers: [], suppliers: [], sales: [], purchases: [], movements: [], receipts: [], supplierPayments: [], expensePayments: [], transfers: [], cashSessions: [], cashMovements: [], cashMovementRequests: [], treasuryMovements: [], treasuryReconciliations: [], treasuryOpeningBalances: {}, expenses: [], journalEntries: [], returns: [], auditLog: [], users, integrations: { thermalPrinter: false, barcodeScanner: true, multicaixa: false, accountingExport: false } };
+  return { meta: { schemaVersion: STORAGE_VERSION, lastUpdated: new Date().toISOString() }, settings, locations, products: [], customers: [], suppliers: [], sales: [], purchases: [], movements: [], receipts: [], supplierPayments: [], expensePayments: [], transfers: [], cashSessions: [], cashMovements: [], cashMovementRequests: [], treasuryMovements: [], treasuryReconciliations: [], treasuryOpeningBalances: {}, expenses: [], journalEntries: [], returns: [], auditLog: [], employees: [], attendance: [], salaryPayments: [], users, integrations: { thermalPrinter: false, barcodeScanner: true, multicaixa: false, accountingExport: false } };
 }
 
 function normaliseData(candidate) {
   const base = blankData();
   const source = candidate && typeof candidate === 'object' && candidate.settings ? candidate : base;
-  const collections = ['suppliers', 'movements', 'receipts', 'supplierPayments', 'expensePayments', 'cashSessions', 'cashMovements', 'cashMovementRequests', 'treasuryMovements', 'treasuryReconciliations', 'returns', 'auditLog', 'transfers', 'expenses', 'journalEntries', 'restaurantTables', 'restaurantOrders'];
+  const collections = ['employees', 'attendance', 'salaryPayments', 'suppliers', 'movements', 'receipts', 'supplierPayments', 'expensePayments', 'cashSessions', 'cashMovements', 'cashMovementRequests', 'treasuryMovements', 'treasuryReconciliations', 'returns', 'auditLog', 'transfers', 'expenses', 'journalEntries', 'restaurantTables', 'restaurantOrders'];
   const restored = { ...base, ...source, settings: { ...base.settings, ...source.settings }, meta: { ...base.meta, ...source.meta, schemaVersion: STORAGE_VERSION } };
   collections.forEach(key => { restored[key] = Array.isArray(source[key]) ? source[key] : []; });
   restored.locations = (Array.isArray(source.locations) && source.locations.length ? source.locations : base.locations).map(normaliseLocation);
@@ -246,7 +246,7 @@ function normaliseData(candidate) {
   restored.cashSessions = restored.cashSessions.map(session => ({ ...session, locationId: session.locationId || fallbackLocationId }));
   restored.transfers = restored.transfers.map(transfer => ({ ...transfer, fromLocationId: transfer.fromLocationId || fallbackLocationId, toLocationId: transfer.toLocationId || fallbackLocationId, items: Array.isArray(transfer.items) ? transfer.items : [] }));
   restored.integrations = { ...base.integrations, ...(source.integrations || {}) };
-  restored.settings.enabledModules = Array.isArray(source.settings?.enabledModules) ? [...new Set(source.settings.enabledModules.filter(key => ['commerce', 'restaurant', 'accounting'].includes(key)))] : ['commerce'];
+  restored.settings.enabledModules = Array.isArray(source.settings?.enabledModules) ? [...new Set(source.settings.enabledModules.filter(key => ['commerce', 'restaurant', 'accounting', 'hr'].includes(key)))] : ['commerce'];
   restored.restaurantTables = restored.restaurantTables.map(table => ({ ...table, id: String(table.id || uid('table')), name: String(table.name || 'Mesa').trim(), locationId: String(table.locationId || fallbackLocationId), capacity: Math.max(1, Number(table.capacity || 4)), status: ['Livre', 'Ocupada', 'Reservada'].includes(table.status) ? table.status : 'Livre', active: table.active !== false }));
   restored.restaurantOrders = restored.restaurantOrders.map(order => ({ ...order, id: String(order.id || uid('order')), tableId: String(order.tableId || ''), locationId: String(order.locationId || fallbackLocationId), status: ['Recebido', 'Em preparação', 'Pronto', 'Servido', 'Cancelado'].includes(order.status) ? order.status : 'Recebido', items: Array.isArray(order.items) ? order.items : [] }));
   backfillFinancialJournal(restored);
@@ -322,13 +322,13 @@ const MODULE_CATALOG = Object.freeze([
   { id: 'restaurant', name: 'Restaurante e bares', description: 'Mesas, comandas, pedidos e acompanhamento de cozinha. Fecho financeiro integrado em fase seguinte.', icon: '🍽️', status: 'active', entryView: 'restaurant' },
   { id: 'hotel', name: 'Hotelaria', description: 'Quartos, hóspedes, reservas, check-in e check-out.', icon: '🏨', status: 'planned' },
   { id: 'accounting', name: 'Contabilidade', description: 'Partidas dobradas, plano de contas, diário geral, razão, balancete e demonstrações financeiras integradas.', icon: '📊', status: 'active', entryView: 'accounting' },
-  { id: 'hr', name: 'Recursos humanos', description: 'Funcionários, departamentos, horários, férias e salários.', icon: '👥', status: 'planned' },
+  { id: 'hr', name: 'Recursos humanos', description: 'Funcionários, presenças, adiantamentos e pagamentos salariais.', icon: '👥', status: 'active', entryView: 'hr' },
   { id: 'school', name: 'Gestão escolar', description: 'Alunos, turmas, matrículas, avaliações e propinas.', icon: '🎓', status: 'planned' },
   { id: 'health', name: 'Gestão hospitalar', description: 'Pacientes, consultas, agenda e gestão clínica.', icon: '🏥', status: 'planned' }
 ]);
 const ROLE_VIEWS = {
-  Administrador: ['modules', 'admin', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'cash', 'documents', 'reports', 'accounting', 'settings', 'restaurant'],
-  Gerente: ['modules', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'cash', 'documents', 'reports', 'accounting', 'restaurant'],
+  Administrador: ['modules', 'admin', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'cash', 'documents', 'reports', 'accounting', 'settings', 'restaurant', 'hr'],
+  Gerente: ['modules', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'cash', 'documents', 'reports', 'accounting', 'restaurant', 'hr'],
   Vendedor: ['modules', 'dashboard', 'pos', 'cash', 'documents']
 };
 function canManage() { return currentUser?.role === 'Administrador' || currentUser?.role === 'Gerente'; }
@@ -360,7 +360,7 @@ function salesBetween(start, end) { return data.sales.filter(sale => { const tim
 function monthStart() { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`; }
 
 function setTitle(view) {
-  const titles = { modules: 'Módulos ERP', accounting: 'Contabilidade', admin: 'Painel administrativo', restaurant: 'Restaurante e bares', dashboard: isAdministrator() ? 'Visão geral' : 'Área operacional', pos: 'Nova venda', products: 'Produtos & stock', inventory: 'Inventário', customers: 'Clientes', suppliers: 'Fornecedores', purchases: 'Compras', cash: 'Caixa & turnos', documents: 'Documentos comerciais', reports: 'Balanço & relatórios', settings: 'Definições' };
+  const titles = { modules: 'Módulos ERP', accounting: 'Contabilidade', admin: 'Painel administrativo', restaurant: 'Restaurante e bares', dashboard: isAdministrator() ? 'Visão geral' : 'Área operacional', pos: 'Nova venda', products: 'Produtos & stock', inventory: 'Inventário', customers: 'Clientes', suppliers: 'Fornecedores', purchases: 'Compras', cash: 'Caixa & turnos', documents: 'Documentos comerciais', reports: 'Balanço & relatórios', settings: 'Definições', hr: 'Recursos humanos' };
   $('#viewTitle').textContent = titles[view];
 }
 function canAccessView(view) {
@@ -388,7 +388,7 @@ function applyRoleInterface() {
   if (dashboardLink) dashboardLink.innerHTML = `<i>▦</i> ${isAdministrator() ? 'Visão geral' : 'Área operacional'}`;
   const navigationGroups = {
     operations: ['dashboard', 'pos', 'cash', 'documents', 'restaurant'],
-    management: ['products', 'inventory', 'customers', 'suppliers', 'purchases'],
+    management: ['products', 'inventory', 'customers', 'suppliers', 'purchases', 'hr'],
     analysis: ['reports', 'accounting'],
     administration: ['admin', 'settings']
   };
@@ -423,6 +423,7 @@ function renderView(view) {
   if (view === 'modules') renderModuleCatalog();
   if (view === 'admin') renderAdminWorkspace();
   if (view === 'restaurant') renderRestaurant();
+  if (view === 'hr') renderHR();
   if (view === 'dashboard') renderDashboard();
   if (view === 'pos') renderPos();
   if (view === 'products') renderProducts();
@@ -486,6 +487,28 @@ function toggleCompanyModule(moduleId) {
   saveData(); renderModuleCatalog(); notify(`${module.name}: ${enabled ? 'desactivado' : 'activado'}.`);
 }
 let restaurantDraftItems = [];
+
+function renderHR() {
+  const employees = (data.employees || []).filter(item => item.locationId === currentLocationId());
+  const attendance = data.attendance || []; const payments = data.salaryPayments || [];
+  const active = employees.filter(item => item.status !== 'Inactivo');
+  const host = $('#hrEmployees'); if (!host) return;
+  $('#hrMetrics').innerHTML = [['Funcionários activos', active.length], ['Presenças hoje', attendance.filter(a => a.date === dateISO(0) && a.status === 'Presente' && employees.some(e => e.id === a.employeeId)).length], ['Salários pagos este mês', money(sum(payments.filter(x => x.date?.slice(0,7) === dateISO(0).slice(0,7) && employees.some(e => e.id === x.employeeId)), x => x.amount))]].map(([a,b]) => `<article class="metric-card"><div class="metric-top"><span>${a}</span></div><div class="value">${b}</div></article>`).join('');
+  host.innerHTML = employees.length ? employees.map(e => `<tr><td><b>${escapeHtml(e.name)}</b><br><small>${escapeHtml(e.code || '')}</small></td><td>${escapeHtml(e.department || '—')}</td><td>${escapeHtml(e.position || '—')}</td><td>${escapeHtml(e.phone || '—')}</td><td class="money">${money(e.salary || 0)}</td><td><span class="status ${e.status === 'Inactivo' ? 'danger' : 'completed'}">${escapeHtml(e.status || 'Activo')}</span></td><td><button class="action-btn" data-hr-edit="${escapeHtml(e.id)}">Editar</button> <button class="action-btn" data-hr-attend="${escapeHtml(e.id)}">Presença</button> <button class="action-btn" data-hr-pay="${escapeHtml(e.id)}">Pagar</button></td></tr>`).join('') : '<tr><td colspan="7">Ainda não existem funcionários cadastrados.</td></tr>';
+  const history = $('#hrHistory'); if (history) history.innerHTML = [...payments].filter(x => employees.some(e => e.id === x.employeeId)).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,30).map(x=>`<tr><td>${shortDate(x.date)}</td><td>${escapeHtml(employees.find(e=>e.id===x.employeeId)?.name || '—')}</td><td>${escapeHtml(x.type || 'Salário')}</td><td class="money">${money(x.amount)}</td><td>${escapeHtml(x.note || '—')}</td></tr>`).join('') || '<tr><td colspan="5">Sem pagamentos registados.</td></tr>';
+}
+function hrEmployeeModal(employee=null) {
+  if (!isAdministrator()) return notify('Apenas o Administrador pode cadastrar ou editar funcionários.');
+  const e=employee || {}; openModal(`${modalHeader(employee?'Editar funcionário':'Novo funcionário','Dados de identificação e remuneração.')}<form id="hrEmployeeForm"><div class="modal-form"><label>Nome completo<input name="name" required value="${escapeHtml(e.name||'')}" /></label><label>Código interno<input name="code" value="${escapeHtml(e.code||'')}" /></label><label>Departamento<input name="department" value="${escapeHtml(e.department||'')}" /></label><label>Função / cargo<input name="position" value="${escapeHtml(e.position||'')}" /></label><label>Telefone<input name="phone" value="${escapeHtml(e.phone||'')}" /></label><label>Data de admissão<input name="hireDate" type="date" value="${escapeHtml(e.hireDate||dateISO(0))}" /></label><label>Salário base (Kz)<input name="salary" type="number" min="0" step="0.01" required value="${Number(e.salary||0)}" /></label><label>Estado<select name="status"><option ${e.status!=='Inactivo'?'selected':''}>Activo</option><option ${e.status==='Inactivo'?'selected':''}>Inactivo</option></select></label></div><div class="modal-footer"><button type="button" class="btn secondary" data-close-modal>Cancelar</button><button class="btn primary">Guardar funcionário</button></div></form>`);
+  $('#hrEmployeeForm').addEventListener('submit',ev=>{ev.preventDefault();const v=Object.fromEntries(new FormData(ev.currentTarget));v.name=v.name.trim();v.salary=Number(v.salary);if(!v.name||!Number.isFinite(v.salary)||v.salary<0)return notify('Verifique o nome e o salário.');if(employee){Object.assign(employee,v);audit('Funcionário actualizado',employee.name,{entityType:'hr',entityId:employee.id});}else{const created={id:uid('emp'),locationId:currentLocationId(),createdAt:new Date().toISOString(),...v};data.employees.push(created);audit('Funcionário criado',created.name,{entityType:'hr',entityId:created.id});}saveData();closeModal();renderHR();});
+}
+function hrRecordModal(employee,kind){
+ if(!employee)return; const isAttend=kind==='attendance';
+ if(isAttend){const today=dateISO(0);const existing=(data.attendance||[]).find(a=>a.employeeId===employee.id&&a.date===today);if(existing)return notify('A presença de hoje já foi registada para este funcionário.');openModal(`${modalHeader('Registar presença',employee.name)}<form id="hrActionForm"><div class="modal-form"><label>Data<input name="date" type="date" required value="${today}" /></label><label>Estado<select name="status"><option>Presente</option><option>Falta</option><option>Férias</option><option>Licença</option></select></label><label class="full">Observação<input name="note" /></label></div><div class="modal-footer"><button type="button" class="btn secondary" data-close-modal>Cancelar</button><button class="btn primary">Guardar presença</button></div></form>`);
+ }else{openModal(`${modalHeader('Registar pagamento salarial',employee.name)}<form id="hrActionForm"><div class="modal-form"><label>Data<input name="date" type="date" required value="${dateISO(0)}" /></label><label>Tipo<select name="type"><option>Salário</option><option>Adiantamento</option><option>Prémio</option><option>Outro</option></select></label><label>Valor pago (Kz)<input name="amount" type="number" min="0.01" step="0.01" required /></label><label>Meio de pagamento<select name="payment"><option>Dinheiro</option><option>Transferência bancária</option><option>Multicaixa</option></select></label><label class="full">Observação<input name="note" /></label></div><p class="report-help">Registe apenas o valor efectivamente pago. Este registo de RH não lança automaticamente uma despesa contabilística para evitar duplicação.</p><div class="modal-footer"><button type="button" class="btn secondary" data-close-modal>Cancelar</button><button class="btn primary">Guardar pagamento</button></div></form>`);}
+ $('#hrActionForm').addEventListener('submit',ev=>{ev.preventDefault();const v=Object.fromEntries(new FormData(ev.currentTarget));if(isAttend){data.attendance.push({id:uid('att'),employeeId:employee.id,locationId:currentLocationId(),...v,createdBy:currentUser.id,createdAt:new Date().toISOString()});audit('Presença registada',`${employee.name} · ${v.status}`,{entityType:'hr',entityId:employee.id});}else{v.amount=Number(v.amount);if(!(v.amount>0))return notify('Indique um valor válido.');data.salaryPayments.push({id:uid('pay'),employeeId:employee.id,locationId:currentLocationId(),...v,createdBy:currentUser.id,createdAt:new Date().toISOString()});audit('Pagamento salarial registado',`${employee.name} · ${money(v.amount)}`,{entityType:'hr',entityId:employee.id});}saveData();closeModal();renderHR();});
+}
+
 function renderRestaurant() {
   if (!canAccessView('restaurant') || !(data.settings.enabledModules || []).includes('restaurant')) return notify('O módulo Restaurante está indisponível para esta empresa ou perfil.');
   const locationId = currentLocationId();
@@ -2248,6 +2271,10 @@ document.addEventListener('click', event => {
   if (event.target.closest('#newUser')) return userModal();
   if (event.target.closest('#changeOwnPin')) return changePinModal(currentUser);
   const editUser = event.target.closest('[data-edit-user]'); if (editUser) return userModal(userById(editUser.dataset.editUser));
+  if (event.target.closest('#hrNewEmployee')) return hrEmployeeModal();
+  const hrEdit=event.target.closest('[data-hr-edit]'); if(hrEdit) return hrEmployeeModal(data.employees.find(x=>x.id===hrEdit.dataset.hrEdit));
+  const hrAttend=event.target.closest('[data-hr-attend]'); if(hrAttend) return hrRecordModal(data.employees.find(x=>x.id===hrAttend.dataset.hrAttend),'attendance');
+  const hrPay=event.target.closest('[data-hr-pay]'); if(hrPay) return hrRecordModal(data.employees.find(x=>x.id===hrPay.dataset.hrPay),'payment');
   if (event.target.closest('#finishSale')) return saleModal();
   if (event.target.closest('#newExpense')) return expenseModal();
   if (event.target.closest('#applyReport')) return renderReports();
