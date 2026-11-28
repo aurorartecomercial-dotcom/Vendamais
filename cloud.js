@@ -424,7 +424,7 @@ window.VendaMaisCloud = (() => {
   }
   async function auditEvents() {
     if (!connected()) return [];
-    const { data, error } = await client.from('audit_events').select('action, detail, created_at').order('created_at', { ascending: false }).limit(100);
+    const { data, error } = await client.from('audit_events').select('action, detail, event_data, entity_type, entity_id, location_id, severity, created_at, actor_id').order('created_at', { ascending: false }).limit(500);
     if (error) throw error;
     return data || [];
   }

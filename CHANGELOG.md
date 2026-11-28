@@ -381,3 +381,11 @@ Todas as alterações relevantes deste projecto são documentadas neste ficheiro
 - Transferência do resultado anual para a conta interna 88.1 e reinício das contas de rendimentos/gastos nos saldos preparados.
 - A gravação do próximo exercício exige confirmação e alerta quando já existem saldos.
 - Preparação local, sem bloqueio do exercício, sem lançamento definitivo e sem certificação fiscal.
+
+
+## Etapa 18 — Auditoria financeira e histórico de alterações
+- Metadados de auditoria local: utilizador, função, loja, tipo de registo e gravidade.
+- Alterações de despesas guardam valores anteriores e posteriores.
+- Filtros por texto, tipo e intervalo de datas; exportação CSV.
+- Consulta central expande-se para metadados de evento.
+- Migração SQL aditiva para colunas estruturadas e permissões append-only para utilizadores normais.

@@ -334,7 +334,19 @@ const ROLE_VIEWS = {
 function canManage() { return currentUser?.role === 'Administrador' || currentUser?.role === 'Gerente'; }
 function isAdministrator() { return currentUser?.role === 'Administrador'; }
 function isSeller() { return currentUser?.role === 'Vendedor'; }
-function audit(action, detail) { data.auditLog.unshift({ id: uid('audit'), date: new Date().toISOString(), userId: currentUser?.id || '', userName: currentUser?.name || 'Sistema', action, detail }); data.auditLog = data.auditLog.slice(0, 500); }
+function audit(action, detail, metadata = {}) {
+  const inferredType = /despesa|custo/i.test(action) ? 'expense' : /venda|devolu|recebimento/i.test(action) ? 'sale' : /produto|stock|inventário|ajuste/i.test(action) ? 'product' : /utilizador|acesso|pin|sessão/i.test(action) ? 'user' : /tesouraria|banco|caixa|pagamento/i.test(action) ? 'treasury' : /compra|fornecedor/i.test(action) ? 'purchase' : '';
+  const entry = {
+    id: uid('audit'), date: new Date().toISOString(), userId: currentUser?.id || '',
+    userName: currentUser?.name || 'Sistema', role: currentUser?.role || 'Sistema',
+    locationId: metadata.locationId || currentLocationId(), action, detail,
+    entityType: metadata.entityType || inferredType, entityId: metadata.entityId || '',
+    severity: metadata.severity || 'info', eventData: metadata.eventData || {}
+  };
+  data.auditLog.unshift(entry);
+  data.auditLog = data.auditLog.slice(0, 1000);
+  return entry;
+}
 function nextReference(prefix, items) { const expression = new RegExp(`^${prefix}-(\\d+)$`); const highest = items.reduce((max, item) => { const match = String(item.reference || '').match(expression); return match ? Math.max(max, Number(match[1])) : max; }, 0); return `${prefix}-${String(highest + 1).padStart(4, '0')}`; }
 function saleCustomer(sale) { return sale.customer?.name ? sale.customer : customerSnapshot(customerById(sale.customerId)); }
 function saleCustomerName(sale) { return saleCustomer(sale).name || 'Consumidor final'; }
@@ -997,7 +1009,10 @@ function editExpenseClassificationModal(expense) {
       entry.liabilityImpact = expense.balanceDue;
       entry.payment = expense.payment;
     });
-    audit('Despesa corrigida', `${expense.description} · ${money(oldAmount)} → ${money(nextAmount)} · ${previousCategory} → ${values.category} · ${previousType} → ${values.costType}`);
+    audit('Despesa corrigida', `${expense.description} · ${money(oldAmount)} → ${money(nextAmount)} · ${previousCategory} → ${values.category} · ${previousType} → ${values.costType}`, {
+      entityType: 'expense', entityId: expense.id, locationId: expense.locationId || currentLocationId(),
+      eventData: { before: { amount: oldAmount, category: previousCategory, costType: previousType, amountPaid: previousPayment }, after: { amount: nextAmount, category: values.category, costType: values.costType, amountPaid: previousPayment } }
+    });
     if (!persistOrRollback(snapshot, false)) return notify('Não foi possível guardar a alteração.');
     closeModal(); renderAll(); notify(`Despesa actualizada: ${money(nextAmount)}.`);
   });
@@ -1980,10 +1995,53 @@ function usersModal() {
 }
 function auditModal() {
   if (!canManage()) return notify('Apenas gerentes e administradores podem consultar a auditoria.');
-  const entries = data.auditLog.slice(0, 100);
-  const renderEntries = (items, online = false) => items.length ? items.map(entry => `<div class="audit-row"><div><b>${escapeHtml(entry.action)}</b><span>${escapeHtml(entry.detail || '')}</span></div><small>${fullDate(entry.created_at || entry.date)}${online ? ' · central' : ` · ${escapeHtml(entry.userName || userById(entry.userId)?.name || '—')}`}</small></div>`).join('') : '<div class="empty-state">Ainda não existem acções no registo.</div>';
-  openModal(`${modalHeader('Registo de auditoria', window.VendaMaisCloud?.connected?.() ? 'Histórico central imutável das últimas 100 acções.' : 'Últimas 100 acções relevantes deste equipamento.')}<div class="audit-list" id="auditEntries">${renderEntries(entries)}</div><div class="modal-footer"><button class="btn primary" type="button" data-close-modal>Fechar</button></div>`);
-  if (window.VendaMaisCloud?.connected?.()) window.VendaMaisCloud.auditEvents().then(events => { const target = $('#auditEntries'); if (target) target.innerHTML = renderEntries(events, true); }).catch(() => {});
+  let entries = data.auditLog.slice(0, 1000).map(entry => ({ ...entry, created_at: entry.date, source: 'local' }));
+  const csvCell = value => { const raw = String(value ?? '').replace(/[\r\n]+/g, ' '); const safe = /^[\s]*[=+@\-]/.test(raw) ? `'${raw}` : raw; return `"${safe.replace(/"/g, '""')}"`; };
+  const filtered = () => {
+    const term = ($('#auditSearch')?.value || '').trim().toLocaleLowerCase('pt-PT');
+    const kind = $('#auditType')?.value || '';
+    const from = $('#auditFrom')?.value || '';
+    const to = $('#auditTo')?.value || '';
+    return entries.filter(entry => {
+      const date = String(entry.created_at || entry.date || '').slice(0, 10);
+      const haystack = `${entry.action || ''} ${entry.detail || ''} ${entry.userName || entry.actor_name || ''} ${entry.entityType || entry.entity_type || ''}`.toLocaleLowerCase('pt-PT');
+      return (!term || haystack.includes(term)) && (!kind || (entry.entityType || entry.entity_type || '') === kind) && (!from || date >= from) && (!to || date <= to);
+    });
+  };
+  const renderEntries = items => items.length ? items.map(entry => {
+    const changes = entry.eventData || entry.event_data || {};
+    const actor = entry.userName || changes.user_name || entry.actor_name || userById(entry.userId || entry.actor_id)?.name || 'Utilizador não identificado';
+    const when = entry.created_at || entry.date;
+    const source = entry.source === 'central' ? ' · central' : ' · equipamento';
+    const entity = entry.entityType || entry.entity_type || '';
+    const before = changes.before ? `<small class="audit-change">Antes: ${escapeHtml(JSON.stringify(changes.before))}</small>` : '';
+    const after = changes.after ? `<small class="audit-change">Depois: ${escapeHtml(JSON.stringify(changes.after))}</small>` : '';
+    return `<div class="audit-row"><div><b>${escapeHtml(entry.action || 'Acção registada')}</b><span>${escapeHtml(entry.detail || '')}</span>${entity ? `<small class="audit-change">Registo: ${escapeHtml(entity)}${entry.entityId || entry.entity_id ? ` · ${escapeHtml(entry.entityId || entry.entity_id)}` : ''}</small>` : ''}${before}${after}</div><small>${escapeHtml(fullDate(when))} · ${escapeHtml(actor)}${source}</small></div>`;
+  }).join('') : '<div class="empty-state">Não existem acções para os filtros seleccionados.</div>';
+  openModal(`${modalHeader('Registo de auditoria', 'Histórico de acções, alterações e utilizadores. Os registos centrais são apenas de consulta.')}
+    <div class="audit-filters">
+      <label>Pesquisar<input id="auditSearch" type="search" placeholder="Acção, descrição ou utilizador" /></label>
+      <label>Tipo de registo<select id="auditType"><option value="">Todos os tipos</option><option value="expense">Despesas</option><option value="sale">Vendas</option><option value="product">Produtos</option><option value="user">Utilizadores</option><option value="treasury">Tesouraria</option></select></label>
+      <label>De<input id="auditFrom" type="date" /></label><label>Até<input id="auditTo" type="date" /></label>
+    </div>
+    <div class="audit-toolbar"><span id="auditCount">${entries.length} registos</span><button class="btn secondary" id="exportAuditCsv" type="button">Exportar CSV</button></div>
+    <div class="audit-list" id="auditEntries">${renderEntries(filtered())}</div>
+    <div class="modal-footer"><button class="btn primary" type="button" data-close-modal>Fechar</button></div>`);
+  const refresh = () => { const visible = filtered(); $('#auditEntries').innerHTML = renderEntries(visible); $('#auditCount').textContent = `${visible.length} registo${visible.length === 1 ? '' : 's'}`; };
+  ['auditSearch','auditType','auditFrom','auditTo'].forEach(id => { const node = $(`#${id}`); node?.addEventListener(id === 'auditSearch' ? 'input' : 'change', refresh); });
+  $('#exportAuditCsv')?.addEventListener('click', () => {
+    const visible = filtered();
+    const rows = [['Data e hora','Utilizador','Acção','Detalhe','Tipo','ID do registo','Origem'], ...visible.map(entry => [entry.created_at || entry.date, entry.userName || entry.actor_name || userById(entry.userId || entry.actor_id)?.name || '', entry.action, entry.detail, entry.entityType || entry.entity_type || '', entry.entityId || entry.entity_id || '', entry.source === 'central' ? 'Central' : 'Equipamento'])];
+    const csv = '\ufeff' + rows.map(row => row.map(csvCell).join(';')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a'); link.href = url; link.download = `vendamais-auditoria-${dateISO()}.csv`; link.click(); URL.revokeObjectURL(url);
+  });
+  if (window.VendaMaisCloud?.connected?.()) window.VendaMaisCloud.auditEvents().then(events => {
+    const central = (events || []).map(entry => ({ ...entry, source: 'central' }));
+    const localOnly = entries.filter(local => local.source !== 'central' && !central.some(remote => remote.action === local.action && (remote.detail || '') === (local.detail || '') && Math.abs(new Date(remote.created_at).getTime() - new Date(local.date).getTime()) < 120000));
+    entries = [...central, ...localOnly].sort((a,b) => new Date(b.created_at || b.date) - new Date(a.created_at || a.date)).slice(0, 1000);
+    refresh();
+  }).catch(error => notify(`Não foi possível carregar a auditoria central: ${error.message || 'erro de comunicação'}`));
 }
 function integrationsModal() {
   if (!canManage()) return notify('Apenas a área de gestão pode gerir integrações.');

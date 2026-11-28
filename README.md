@@ -202,3 +202,7 @@ A área **Caixa & turnos** apresenta agora os saldos separados de caixa físico 
 
 ### Etapa 17 — Fecho de caixa e reconciliação bancária
 A área **Caixa & turnos** mantém a contagem física no fecho de cada turno e apresenta o histórico dos últimos fechos. A tesouraria permite comparar o saldo bancário calculado pelo VendaMais com o saldo consultado no banco, guardando a diferença e o responsável sem criar movimentos financeiros automáticos. Uma diferença deve ser investigada (por exemplo, TPA ainda não liquidado, comissão ou movimento não registado); não deve ser corrigida com uma entrada/saída fictícia. A reconciliação é manual e não consulta o banco/TPA automaticamente. Consulte `docs/ETAPA-17-FECHO-CAIXA-RECONCILIACAO.md`.
+
+
+## Etapa 18 — Auditoria
+Consulte `docs/ETAPA-18-AUDITORIA-FINANCEIRA.md` e execute `supabase/2026-11-audit-trail-etapa18.sql` no SQL Editor para activar os metadados de auditoria central.
