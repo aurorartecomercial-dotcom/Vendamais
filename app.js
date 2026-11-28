@@ -929,24 +929,53 @@ function returnSaleModal(sale) {
 }
 
 function editExpenseClassificationModal(expense) {
-  if (!canManage()) return notify('Apenas a área de gestão pode alterar a classificação das despesas.');
+  if (!canManage()) return notify('Apenas a área de gestão pode alterar as despesas.');
   if (!expense) return notify('Despesa não encontrada.');
-  openModal(`${modalHeader('Corrigir classificação da despesa', 'Altere apenas o tipo de custo. O valor, a data, o pagamento e a periodicidade serão preservados.')}<form id="editExpenseClassificationForm"><div class="modal-form"><label class="full">Descrição<input value="${escapeHtml(expense.description)}" disabled /></label><label>Categoria<select name="category">${['Renda','Salários','Energia','Água','Internet','Segurança','Transporte','Comunicações','Manutenção','Material de escritório','Impostos e taxas','Outras despesas'].map(value => `<option ${expense.category === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label><label>Tipo de custo<select name="costType"><option value="Fixo" ${expense.costType === 'Fixo' ? 'selected' : ''}>Fixo</option><option value="Variável" ${expense.costType !== 'Fixo' ? 'selected' : ''}>Variável</option></select></label><label class="full">Valor actual<input value="${money(expense.amount)}" disabled /></label></div><div class="modal-note">Fixo: encargo que tende a manter-se regularmente, como renda. Variável: gasto cujo valor ou ocorrência depende da actividade, como alimentação, transporte ou compras ocasionais.</div><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Cancelar</button><button class="btn primary" type="submit">Guardar correcção</button></div></form>`);
+  const originalAmount = roundMoney(Number(expense.amount || 0));
+  const paidBefore = Math.max(0, roundMoney(Number(expense.amountPaid ?? (expense.payment === 'Crédito' ? 0 : originalAmount))));
+  openModal(`${modalHeader('Editar despesa', 'Corrija o valor e a classificação. Os movimentos de caixa/banco e os relatórios serão actualizados.')}<form id="editExpenseClassificationForm"><div class="modal-form"><label class="full">Descrição<input value="${escapeHtml(expense.description)}" disabled /></label><label>Categoria<select name="category">${['Renda','Salários','Energia','Água','Internet','Segurança','Transporte','Comunicações','Manutenção','Material de escritório','Impostos e taxas','Outras despesas'].map(value => `<option ${expense.category === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label><label>Tipo de custo<select name="costType"><option value="Fixo" ${expense.costType === 'Fixo' ? 'selected' : ''}>Fixo</option><option value="Variável" ${expense.costType !== 'Fixo' ? 'selected' : ''}>Variável</option></select></label><label class="full">Valor (Kz)<input name="amount" type="number" min="0.01" step="0.01" required value="${originalAmount.toFixed(2)}" /></label></div><div class="modal-note">Se a despesa já teve pagamentos, o novo valor não pode ser inferior ao que já foi pago. A alteração fica registada no histórico de auditoria.</div><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Cancelar</button><button class="btn primary" type="submit">Guardar alterações</button></div></form>`);
   $('#editExpenseClassificationForm').addEventListener('submit', event => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget).entries());
+    const nextAmount = roundMoney(Number(values.amount));
+    if (!Number.isFinite(nextAmount) || nextAmount <= 0) return notify('Introduza um valor de despesa válido.');
+    if (nextAmount + 0.001 < paidBefore) return notify(`O novo valor não pode ser inferior ao que já foi pago (${money(paidBefore)}).`);
     if (!['Fixo','Variável'].includes(values.costType)) return notify('Seleccione Fixo ou Variável.');
     const snapshot = captureDataSnapshot();
     const previousType = expense.costType || 'Variável';
+    const previousCategory = expense.category || 'Outras despesas';
+    const previousPayment = roundMoney(Number(expense.amountPaid ?? (expense.payment === 'Crédito' ? 0 : originalAmount)));
+    const oldAmount = originalAmount;
+    expense.amount = nextAmount;
+    expense.amountPaid = previousPayment;
+    expense.balanceDue = roundMoney(Math.max(0, nextAmount - previousPayment));
+    expense.paymentStatus = expense.balanceDue > 0 ? 'Pendente' : 'Pago';
     expense.category = values.category;
     expense.costType = values.costType;
+
+    // Keep the original cash drawer movement aligned with the corrected expense.
+    if (expense.payment === 'Dinheiro' && expense.cashSessionId) {
+      const cashMovement = (data.cashMovements || []).find(item => item.sessionId === expense.cashSessionId && item.note === `Despesa: ${expense.description}`);
+      if (cashMovement) cashMovement.amount = nextAmount;
+    }
+
+    // Update the original journal row instead of creating a duplicate movement.
     (data.journalEntries || []).filter(entry => entry.sourceType === 'expense' && entry.sourceId === expense.id).forEach(entry => {
+      const paid = Math.max(0, Number(expense.amountPaid || 0));
+      const split = window.VendaMaisFinance?.splitPaymentImpact(-paid, expense.payment) || { cash: expense.payment === 'Dinheiro' ? -paid : 0, bank: 0 };
+      entry.amount = nextAmount;
       entry.category = values.costType === 'Fixo' ? 'Despesa fixa' : 'Despesa variável';
       entry.description = expense.description;
+      entry.profitImpact = -nextAmount;
+      entry.cashImpact = -paid;
+      entry.cashAccountImpact = split.cash;
+      entry.bankAccountImpact = split.bank;
+      entry.liabilityImpact = expense.balanceDue;
+      entry.payment = expense.payment;
     });
-    audit('Classificação de despesa corrigida', `${expense.description} · ${previousType} → ${values.costType}`);
+    audit('Despesa corrigida', `${expense.description} · ${money(oldAmount)} → ${money(nextAmount)} · ${previousCategory} → ${values.category} · ${previousType} → ${values.costType}`);
     if (!persistOrRollback(snapshot, false)) return notify('Não foi possível guardar a alteração.');
-    closeModal(); renderReports(); notify(`Despesa corrigida: agora está classificada como ${values.costType}.`);
+    closeModal(); renderAll(); notify(`Despesa actualizada: ${money(nextAmount)}.`);
   });
 }
 
