@@ -227,3 +227,14 @@ Foi adicionada uma área consolidada para acompanhar saldos em aberto de vendas 
 - O desempenho apresenta as quantidades vendidas por produto nos últimos 30 dias, filtradas pelo local seleccionado.
 - A validade e o lote continuam a ser campos ao nível do produto nesta versão. Para controlar várias datas/lotes diferentes do mesmo produto será necessária uma futura gestão de lotes.
 - Não é necessária migração SQL nesta etapa; os registos são guardados na estrutura de dados existente e sincronizados pelo mecanismo de persistência da aplicação.
+
+
+## Etapa 22 — Segurança e recuperação de dados
+
+- A exportação de cópia completa é exclusiva do Administrador e exclui os PINs dos utilizadores.
+- O ficheiro de cópia inclui identificação do formato, versão e data de criação.
+- A restauração limita ficheiros a 25 MB, valida as secções principais e exige que exista um Administrador activo.
+- Antes de substituir os dados, o sistema descarrega automaticamente uma cópia do estado actual.
+- Depois de restaurar uma cópia sem PINs, o utilizador restaurado deve definir um novo PIN.
+- As cópias online diárias já existentes continuam dependentes da ligação Supabase e das migrações de segurança/backups previamente aplicadas. A cópia local deve também ser guardada num local externo seguro.
+- Nunca colocar a chave `service_role` do Supabase no navegador nem partilhar ficheiros de cópia sem protecção.

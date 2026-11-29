@@ -1975,8 +1975,69 @@ function exportDocuments() {
   download(`documentos-vendamais-${dateISO()}.xlsx`, createExcelWorkbook([{ name: 'Documentos', rows: [headers, ...rows], widths: [14, 15, 20, 28, 18, 16, 16, 16, 22] }])); notify('Documentos exportados em formato Excel.');
 }
 function download(filename, blob) { const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
-function backup() { if (!isAdministrator()) return notify('Apenas administradores podem guardar cópias completas.'); const copy = JSON.parse(JSON.stringify(data)); copy.users = copy.users.map(({ pin, ...user }) => ({ ...user, pinMustChange: true })); download(`vendamais-copia-${dateISO()}.json`, new Blob([JSON.stringify(copy, null, 2)], { type: 'application/json' })); notify('Cópia de segurança preparada. Por segurança, os PINs não foram incluídos.'); }
-function restore(file) { if (!isAdministrator()) return notify('Apenas administradores podem restaurar cópias.'); if (!file) return; const reader = new FileReader(); reader.onload = event => { try { const restored = JSON.parse(event.target.result); if (!restored.settings || !Array.isArray(restored.products)) throw new Error(); data = normaliseData(restored); currentUser = getSessionUser(); saveData(); cart = []; $('#companyName').textContent = data.settings.company; renderAccountButton(); applyRoleInterface(); renderAll(); notify('Cópia restaurada com sucesso.'); } catch { notify('Este ficheiro não parece ser uma cópia válida do VendaMais.'); } }; reader.readAsText(file); }
+function backupPayload(source = data) {
+  const copy = JSON.parse(JSON.stringify(source));
+  copy.users = (copy.users || []).map(({ pin, ...user }) => ({ ...user, pinMustChange: true }));
+  copy.backupInfo = { format: 'VendaMais Backup', version: 1, createdAt: new Date().toISOString(), pinPolicy: 'PINs não incluídos; cada utilizador deverá definir um novo PIN.' };
+  return copy;
+}
+function backup() {
+  if (!isAdministrator()) return notify('Apenas administradores podem guardar cópias completas.');
+  const payload = backupPayload();
+  download(`vendamais-copia-${dateISO()}.json`, new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+  audit('Cópia de segurança exportada', `${data.products.length} produtos, ${data.sales.length} vendas e ${data.purchases.length} compras`, { entityType: 'security' });
+  saveData();
+  notify('Cópia preparada. Os PINs foram excluídos por segurança. Guarde o ficheiro fora deste computador.');
+}
+function validateBackupPayload(candidate) {
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) throw new Error('Formato inválido.');
+  if (!candidate.settings || typeof candidate.settings !== 'object' || !Array.isArray(candidate.products)) throw new Error('Dados principais em falta.');
+  if (!Array.isArray(candidate.users) || !candidate.users.some(user => user && user.role === 'Administrador' && user.active !== false)) throw new Error('A cópia não contém um administrador activo.');
+  for (const key of ['sales', 'purchases', 'customers', 'suppliers', 'movements']) {
+    if (candidate[key] !== undefined && !Array.isArray(candidate[key])) throw new Error(`A secção ${key} está danificada.`);
+  }
+  return true;
+}
+function restore(file) {
+  if (!isAdministrator()) return notify('Apenas administradores podem restaurar cópias.');
+  if (!file) return;
+  if (file.size > 25 * 1024 * 1024) { notify('O ficheiro excede o limite de 25 MB.'); return; }
+  const reader = new FileReader();
+  reader.onload = event => {
+    try {
+      const candidate = JSON.parse(event.target.result);
+      validateBackupPayload(candidate);
+      const productCount = candidate.products.length;
+      const saleCount = Array.isArray(candidate.sales) ? candidate.sales.length : 0;
+      const company = String(candidate.settings.company || 'Empresa sem nome');
+      if (!confirm(`Vai substituir os dados actuais pela cópia da empresa “${company}” (${productCount} produtos e ${saleCount} vendas).
+
+Antes da substituição, o VendaMais vai descarregar uma cópia dos dados actuais. Confirma que pretende continuar?`)) return;
+      // Guarda uma cópia de segurança do estado actual antes de qualquer substituição.
+      const currentBackup = backupPayload(data);
+      download(`vendamais-antes-restauro-${dateISO()}.json`, new Blob([JSON.stringify(currentBackup, null, 2)], { type: 'application/json' }));
+      const restored = normaliseData(candidate);
+      if (!restored.users.some(user => user.role === 'Administrador' && user.active)) throw new Error('A cópia não tem administrador activo.');
+      data = restored;
+      audit('Cópia de segurança restaurada', `${company} · ${productCount} produtos · ${saleCount} vendas`, { entityType: 'security', severity: 'warning' });
+      saveData();
+      currentUser = getSessionUser();
+      if (!currentUser) { localStorage.removeItem(USER_SESSION); sessionLocked = true; pinChangeRequired = false; }
+      else { sessionLocked = false; pinChangeRequired = Boolean(currentUser.pinMustChange); }
+      cart = [];
+      $('#companyName').textContent = data.settings.company;
+      renderAccountButton(); applyRoleInterface(); renderAll();
+      if (currentUser && pinChangeRequired) changePinModal(currentUser, true);
+      notify('Cópia restaurada. A cópia anterior também foi descarregada.');
+    } catch (error) {
+      notify(error.message || 'Este ficheiro não parece ser uma cópia válida do VendaMais.');
+    } finally {
+      const picker = $('#restoreData'); if (picker) picker.value = '';
+    }
+  };
+  reader.onerror = () => notify('Não foi possível ler o ficheiro seleccionado.');
+  reader.readAsText(file);
+}
 function clearBusinessDataModal() {
   if (!isAdministrator()) return notify('Apenas administradores podem limpar os dados comerciais.');
   openModal(`${modalHeader('Começar com dados próprios', 'Esta operação remove os dados comerciais actuais, incluindo os de demonstração.')}<p class="modal-note">Antes de continuar, guarde uma cópia de segurança. Serão removidos produtos, clientes, fornecedores, vendas, compras, stock, caixa e movimentos. Os dados da empresa e os utilizadores serão mantidos.</p><form id="clearBusinessDataForm"><div class="modal-form"><label class="full">Escreva <b>LIMPAR</b> para confirmar<input name="confirmation" required autocomplete="off" placeholder="LIMPAR" /></label></div><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Cancelar</button><button class="btn primary" type="submit">Começar sem dados</button></div></form>`);
