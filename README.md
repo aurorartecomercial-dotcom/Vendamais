@@ -218,3 +218,12 @@ Os pagamentos de RH são registos operacionais e **não criam automaticamente de
 ## Etapa 20 — Contas a receber e a pagar
 
 Foi adicionada uma área consolidada para acompanhar saldos em aberto de vendas a crédito, compras a crédito e despesas parcialmente pagas. A lista mostra entidade, vencimento, saldo e sinalização de atraso, considerando a loja seleccionada. As acções encaminham para os fluxos existentes de recebimento de cliente, pagamento a fornecedor e liquidação de despesa. Não foi criada uma segunda tabela de dívidas nem um novo lançamento financeiro: os documentos e pagamentos originais continuam a ser a fonte dos saldos, evitando duplicação no caixa, banco e contabilidade.
+
+## Etapa 21 — Gestão avançada de stock
+
+- O inventário apresenta alertas de stock esgotado, stock abaixo do mínimo e validade expirada ou nos próximos 30 dias.
+- A contagem física permite informar a quantidade encontrada por produto e local. Apenas as diferenças são registadas como entradas/saídas de inventário, com data, utilizador, local e referência da contagem.
+- A contagem física não cria compras, vendas, despesas nem movimentos de caixa; não duplica os movimentos comerciais já registados.
+- O desempenho apresenta as quantidades vendidas por produto nos últimos 30 dias, filtradas pelo local seleccionado.
+- A validade e o lote continuam a ser campos ao nível do produto nesta versão. Para controlar várias datas/lotes diferentes do mesmo produto será necessária uma futura gestão de lotes.
+- Não é necessária migração SQL nesta etapa; os registos são guardados na estrutura de dados existente e sincronizados pelo mecanismo de persistência da aplicação.
