@@ -238,3 +238,14 @@ Foi adicionada uma área consolidada para acompanhar saldos em aberto de vendas 
 - Depois de restaurar uma cópia sem PINs, o utilizador restaurado deve definir um novo PIN.
 - As cópias online diárias já existentes continuam dependentes da ligação Supabase e das migrações de segurança/backups previamente aplicadas. A cópia local deve também ser guardada num local externo seguro.
 - Nunca colocar a chave `service_role` do Supabase no navegador nem partilhar ficheiros de cópia sem protecção.
+
+## Etapa 23 — Gestão avançada de compras e fornecedores
+
+- Criar encomendas a fornecedores com data, data prevista, local de entrega, produtos, quantidades e custo unitário.
+- As encomendas não alteram o stock nem criam dívidas antes da recepção.
+- Registar recepções totais ou parciais; cada recepção cria um documento de compra, actualiza o stock e o custo médio ponderado, e regista os movimentos.
+- O sistema impede receber mais do que a quantidade ainda em falta e evita repetir o mesmo produto na mesma encomenda.
+- Pagamentos na recepção podem ser a crédito, transferência, Multicaixa ou dinheiro (este último exige caixa aberto). Os pagamentos e lançamentos financeiros são registados uma única vez por recepção.
+- As encomendas ficam guardadas na colecção `purchaseOrders` da estrutura de dados existente; não é necessária migração SQL nesta etapa.
+
+**Nota:** o módulo de encomendas é operacionalmente distinto do registo de compra já existente. Compras antigas continuam inalteradas; para mercadoria encomendada, use primeiro a encomenda e depois a acção “Receber mercadoria”.

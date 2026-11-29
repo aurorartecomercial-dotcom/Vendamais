@@ -389,3 +389,8 @@ Todas as alterações relevantes deste projecto são documentadas neste ficheiro
 - Filtros por texto, tipo e intervalo de datas; exportação CSV.
 - Consulta central expande-se para metadados de evento.
 - Migração SQL aditiva para colunas estruturadas e permissões append-only para utilizadores normais.
+
+## [2.6.0] - Etapa 23
+- Adicionada gestão de encomendas a fornecedores.
+- Adicionada recepção parcial e total com actualização do stock apenas na recepção.
+- Adicionados controlos de quantidades pendentes, movimentos e auditoria.
