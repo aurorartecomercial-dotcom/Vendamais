@@ -225,7 +225,7 @@ function blankData(previous = {}) {
 function normaliseData(candidate) {
   const base = blankData();
   const source = candidate && typeof candidate === 'object' && candidate.settings ? candidate : base;
-  const collections = ['employees', 'attendance', 'salaryPayments', 'inventoryCounts', 'purchaseOrders', 'deliveries', 'contracts', 'suppliers', 'movements', 'receipts', 'supplierPayments', 'expensePayments', 'cashSessions', 'cashMovements', 'cashMovementRequests', 'treasuryMovements', 'treasuryReconciliations', 'returns', 'auditLog', 'transfers', 'expenses', 'journalEntries', 'restaurantTables', 'restaurantOrders'];
+  const collections = ['employees', 'attendance', 'salaryPayments', 'assets', 'assetMaintenance', 'inventoryCounts', 'purchaseOrders', 'deliveries', 'contracts', 'suppliers', 'movements', 'receipts', 'supplierPayments', 'expensePayments', 'cashSessions', 'cashMovements', 'cashMovementRequests', 'treasuryMovements', 'treasuryReconciliations', 'returns', 'auditLog', 'transfers', 'expenses', 'journalEntries', 'restaurantTables', 'restaurantOrders'];
   const restored = { ...base, ...source, settings: { ...base.settings, ...source.settings }, meta: { ...base.meta, ...source.meta, schemaVersion: STORAGE_VERSION } };
   collections.forEach(key => { restored[key] = Array.isArray(source[key]) ? source[key] : []; });
   restored.locations = (Array.isArray(source.locations) && source.locations.length ? source.locations : base.locations).map(normaliseLocation);
@@ -246,7 +246,7 @@ function normaliseData(candidate) {
   restored.cashSessions = restored.cashSessions.map(session => ({ ...session, locationId: session.locationId || fallbackLocationId }));
   restored.transfers = restored.transfers.map(transfer => ({ ...transfer, fromLocationId: transfer.fromLocationId || fallbackLocationId, toLocationId: transfer.toLocationId || fallbackLocationId, items: Array.isArray(transfer.items) ? transfer.items : [] }));
   restored.integrations = { ...base.integrations, ...(source.integrations || {}) };
-  restored.settings.enabledModules = Array.isArray(source.settings?.enabledModules) ? [...new Set(source.settings.enabledModules.filter(key => ['commerce', 'restaurant', 'accounting', 'hr', 'logistics', 'contracts'].includes(key)))] : ['commerce'];
+  restored.settings.enabledModules = Array.isArray(source.settings?.enabledModules) ? [...new Set(source.settings.enabledModules.filter(key => ['commerce', 'restaurant', 'accounting', 'hr', 'logistics', 'contracts', 'assets'].includes(key)))] : ['commerce'];
   restored.restaurantTables = restored.restaurantTables.map(table => ({ ...table, id: String(table.id || uid('table')), name: String(table.name || 'Mesa').trim(), locationId: String(table.locationId || fallbackLocationId), capacity: Math.max(1, Number(table.capacity || 4)), status: ['Livre', 'Ocupada', 'Reservada'].includes(table.status) ? table.status : 'Livre', active: table.active !== false }));
   restored.restaurantOrders = restored.restaurantOrders.map(order => ({ ...order, id: String(order.id || uid('order')), tableId: String(order.tableId || ''), locationId: String(order.locationId || fallbackLocationId), status: ['Recebido', 'Em preparação', 'Pronto', 'Servido', 'Cancelado'].includes(order.status) ? order.status : 'Recebido', items: Array.isArray(order.items) ? order.items : [] }));
   backfillFinancialJournal(restored);
@@ -325,12 +325,13 @@ const MODULE_CATALOG = Object.freeze([
   { id: 'hr', name: 'Recursos humanos', description: 'Funcionários, presenças, adiantamentos e pagamentos salariais.', icon: '👥', status: 'active', entryView: 'hr' },
   { id: 'logistics', name: 'Transportes e logística', description: 'Entregas, motoristas, viaturas, acompanhamento e custos de transporte.', icon: '🚚', status: 'active', entryView: 'logistics' },
   { id: 'contracts', name: 'Contratos e serviços', description: 'Contratos com clientes e fornecedores, serviços, prazos, renovações e alertas.', icon: '📑', status: 'active', entryView: 'contracts' },
+  { id: 'assets', name: 'Activos e manutenção', description: 'Equipamentos, viaturas, mobiliário, garantias, avarias e histórico de manutenção.', icon: '🧰', status: 'active', entryView: 'assets' },
   { id: 'school', name: 'Gestão escolar', description: 'Alunos, turmas, matrículas, avaliações e propinas.', icon: '🎓', status: 'planned' },
   { id: 'health', name: 'Gestão hospitalar', description: 'Pacientes, consultas, agenda e gestão clínica.', icon: '🏥', status: 'planned' }
 ]);
 const ROLE_VIEWS = {
-  Administrador: ['modules', 'admin', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'settings', 'restaurant', 'hr', 'logistics', 'contracts'],
-  Gerente: ['modules', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'restaurant', 'hr', 'logistics', 'contracts'],
+  Administrador: ['modules', 'admin', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'settings', 'restaurant', 'hr', 'logistics', 'contracts', 'assets'],
+  Gerente: ['modules', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'restaurant', 'hr', 'logistics', 'contracts', 'assets'],
   Vendedor: ['modules', 'dashboard', 'pos', 'cash', 'documents']
 };
 function canManage() { return currentUser?.role === 'Administrador' || currentUser?.role === 'Gerente'; }
@@ -362,7 +363,7 @@ function salesBetween(start, end) { return data.sales.filter(sale => { const tim
 function monthStart() { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`; }
 
 function setTitle(view) {
-  const titles = { modules: 'Módulos ERP', accounting: 'Contabilidade', admin: 'Painel administrativo', restaurant: 'Restaurante e bares', dashboard: isAdministrator() ? 'Visão geral' : 'Área operacional', pos: 'Nova venda', products: 'Produtos & stock', inventory: 'Inventário', customers: 'Clientes', suppliers: 'Fornecedores', purchases: 'Compras', debts: 'Contas a receber e a pagar', cash: 'Caixa & turnos', documents: 'Documentos comerciais', reports: 'Balanço & relatórios', settings: 'Definições', hr: 'Recursos humanos', logistics: 'Transportes e logística', contracts: 'Contratos e serviços' };
+  const titles = { modules: 'Módulos ERP', accounting: 'Contabilidade', admin: 'Painel administrativo', restaurant: 'Restaurante e bares', dashboard: isAdministrator() ? 'Visão geral' : 'Área operacional', pos: 'Nova venda', products: 'Produtos & stock', inventory: 'Inventário', customers: 'Clientes', suppliers: 'Fornecedores', purchases: 'Compras', debts: 'Contas a receber e a pagar', cash: 'Caixa & turnos', documents: 'Documentos comerciais', reports: 'Balanço & relatórios', settings: 'Definições', hr: 'Recursos humanos', logistics: 'Transportes e logística', contracts: 'Contratos e serviços', assets: 'Activos e manutenção' };
   $('#viewTitle').textContent = titles[view];
 }
 function canAccessView(view) {
@@ -372,6 +373,7 @@ function canAccessView(view) {
   if (view === 'accounting' && (!(data.settings.enabledModules || ['commerce']).includes('accounting') || isSeller())) return false;
   if (view === 'logistics' && (!(data.settings.enabledModules || ['commerce']).includes('logistics') || isSeller())) return false;
   if (view === 'contracts' && (!(data.settings.enabledModules || ['commerce']).includes('contracts') || isSeller())) return false;
+  if (view === 'assets' && (!(data.settings.enabledModules || ['commerce']).includes('assets') || isSeller())) return false;
   if (currentUser.viewPermissions && Object.hasOwn(currentUser.viewPermissions, view)) return currentUser.viewPermissions[view] === true;
   return true;
 }
@@ -392,7 +394,7 @@ function applyRoleInterface() {
   if (dashboardLink) dashboardLink.innerHTML = `<i>▦</i> ${isAdministrator() ? 'Visão geral' : 'Área operacional'}`;
   const navigationGroups = {
     operations: ['dashboard', 'pos', 'cash', 'documents', 'restaurant'],
-    management: ['products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'hr', 'logistics', 'contracts'],
+    management: ['products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'hr', 'logistics', 'contracts', 'assets'],
     analysis: ['reports', 'accounting'],
     administration: ['admin', 'settings']
   };
@@ -430,6 +432,7 @@ function renderView(view) {
   if (view === 'hr') renderHR();
   if (view === 'logistics') renderLogistics();
   if (view === 'contracts') renderContracts();
+  if (view === 'assets') renderAssets();
   if (view === 'dashboard') renderDashboard();
   if (view === 'pos') renderPos();
   if (view === 'products') renderProducts();
@@ -574,6 +577,38 @@ function closeContract(id) {
   const item = (data.contracts || []).find(row => row.id === id && row.locationId === currentLocationId()); if (!item || item.status === 'Encerrado') return;
   if (!confirm(`Confirma encerrar o contrato ${item.reference}?`)) return;
   item.status = 'Encerrado'; item.closedAt = new Date().toISOString(); item.closedBy = currentUser.id; audit('Contrato encerrado', item.reference, {entityType:'contract',entityId:item.id}); saveData(); renderContracts(); notify('Contrato encerrado.');
+}
+
+function renderAssets() {
+  const rows = (data.assets || []).filter(item => item.locationId === currentLocationId()).sort((a,b) => String(a.name).localeCompare(String(b.name)));
+  const maintenance = (data.assetMaintenance || []).filter(item => item.locationId === currentLocationId()).sort((a,b) => String(b.date).localeCompare(String(a.date)));
+  const active = rows.filter(item => item.status === 'Activo');
+  const repair = rows.filter(item => item.status === 'Em manutenção');
+  const value = sum(rows.filter(item => item.status !== 'Alienado'), item => item.purchaseValue);
+  const host = $('#assetsTable'); if (!host) return;
+  $('#assetsMetrics').innerHTML = [['Activos registados', rows.length], ['Em manutenção', repair.length], ['Valor de aquisição', money(value)], ['Manutenções registadas', maintenance.length]].map(([label,v]) => `<article class="metric-card"><div class="metric-top"><span>${label}</span></div><div class="value">${v}</div></article>`).join('');
+  host.innerHTML = rows.length ? rows.map(item => `<tr><td><b>${escapeHtml(item.code)}</b><br><small>${escapeHtml(item.name)}</small></td><td>${escapeHtml(item.category)}</td><td>${escapeHtml(item.brand || '—')} ${escapeHtml(item.model || '')}</td><td>${escapeHtml(item.serial || '—')}</td><td>${shortDate(item.purchaseDate)}</td><td class="money">${money(item.purchaseValue)}</td><td><span class="status ${item.status === 'Activo' ? 'completed' : item.status === 'Alienado' ? 'danger' : 'pending'}">${escapeHtml(item.status)}</span></td><td><button class="action-btn" data-asset-maintain="${escapeHtml(item.id)}">Manutenção</button> <button class="action-btn" data-asset-status="${escapeHtml(item.id)}">Estado</button></td></tr>`).join('') : emptyRow(8, 'Ainda não existem activos registados.');
+  const history = $('#assetMaintenanceTable');
+  history.innerHTML = maintenance.length ? maintenance.map(item => { const asset = rows.find(row => row.id === item.assetId) || (data.assets || []).find(row => row.id === item.assetId); return `<tr><td>${shortDate(item.date)}</td><td>${escapeHtml(asset?.name || 'Activo removido')}</td><td>${escapeHtml(item.type)}</td><td>${escapeHtml(item.description)}</td><td>${escapeHtml(item.technician || '—')}</td><td class="money">${money(item.cost)}</td><td>${escapeHtml(item.status)}</td></tr>`; }).join('') : emptyRow(7, 'Ainda não existem manutenções registadas.');
+  const warranty = rows.filter(item => item.warrantyEnd && item.warrantyEnd >= dateISO(0) && item.warrantyEnd <= dateISO(30));
+  $('#assetsAlerts').innerHTML = warranty.length ? `<div class="contract-alert warning"><b>Atenção:</b> garantia de ${warranty.length} activo(s) termina nos próximos 30 dias: ${warranty.map(item => `${escapeHtml(item.name)} (${shortDate(item.warrantyEnd)})`).join(', ')}.</div>` : '<div class="contract-alert success">Não há garantias a terminar nos próximos 30 dias.</div>';
+}
+function assetModal() {
+  if (!canManage()) return notify('Apenas administradores e gerentes podem gerir activos.');
+  openModal(`${modalHeader('Novo activo','Registe equipamentos, viaturas, computadores ou mobiliário da empresa.')}<form id="assetForm"><div class="modal-form"><label>Nome do activo<input name="name" required maxlength="120" /></label><label>Categoria<select name="category"><option>Equipamento</option><option>Viatura</option><option>Computador</option><option>Mobiliário</option><option>Máquina</option><option>Imóvel</option><option>Outro</option></select></label><label>Marca<input name="brand" maxlength="80" /></label><label>Modelo<input name="model" maxlength="80" /></label><label>Número de série / matrícula<input name="serial" maxlength="100" /></label><label>Data de aquisição<input name="purchaseDate" type="date" value="${dateISO(0)}" required /></label><label>Valor de aquisição (Kz)<input name="purchaseValue" type="number" min="0" step="0.01" value="0" required /></label><label>Fim da garantia (opcional)<input name="warrantyEnd" type="date" /></label><label class="full">Localização / observações<input name="notes" maxlength="240" /></label></div><p class="modal-note">O valor é para controlo patrimonial. Não cria automaticamente uma despesa ou lançamento contabilístico.</p><div class="modal-footer"><button type="button" class="btn secondary" data-close-modal>Cancelar</button><button class="btn primary">Guardar activo</button></div></form>`);
+  $('#assetForm').addEventListener('submit', event => { event.preventDefault(); const v = Object.fromEntries(new FormData(event.currentTarget)); v.name = v.name.trim(); v.purchaseValue = Number(v.purchaseValue); if (!v.name || !Number.isFinite(v.purchaseValue) || v.purchaseValue < 0) return notify('Verifique o nome e o valor do activo.'); const item = { ...v, id: uid('asset'), code: nextReference('ACT', data.assets || []), locationId: currentLocationId(), status: 'Activo', createdAt: new Date().toISOString(), createdBy: currentUser.id }; data.assets ||= []; data.assets.push(item); audit('Activo registado', `${item.code} · ${item.name}`, {entityType:'asset',entityId:item.id}); saveData(); closeModal(); renderAssets(); notify(`Activo ${item.code} registado.`); });
+}
+function assetMaintenanceModal(id) {
+  if (!canManage()) return notify('Apenas administradores e gerentes podem registar manutenção.');
+  const item = (data.assets || []).find(row => row.id === id && row.locationId === currentLocationId()); if (!item || item.status === 'Alienado') return;
+  openModal(`${modalHeader(`Manutenção · ${escapeHtml(item.name)}`,'Registe uma revisão, reparação ou intervenção.')}<form id="assetMaintenanceForm"><div class="modal-form"><label>Data<input name="date" type="date" value="${dateISO(0)}" required /></label><label>Tipo<select name="type"><option>Preventiva</option><option>Correctiva</option><option>Inspecção</option><option>Reparação</option><option>Revisão</option></select></label><label class="full">Descrição do trabalho<input name="description" required maxlength="240" /></label><label>Técnico / empresa<input name="technician" maxlength="120" /></label><label>Custo (Kz)<input name="cost" type="number" min="0" step="0.01" value="0" required /></label><label>Estado<select name="status"><option>Concluída</option><option>Pendente</option><option>Em curso</option></select></label></div><p class="modal-note">O custo fica no histórico de manutenção e não movimenta automaticamente o caixa nem as despesas.</p><div class="modal-footer"><button type="button" class="btn secondary" data-close-modal>Cancelar</button><button class="btn primary">Guardar manutenção</button></div></form>`);
+  $('#assetMaintenanceForm').addEventListener('submit', event => { event.preventDefault(); const v = Object.fromEntries(new FormData(event.currentTarget)); v.description = v.description.trim(); v.cost = Number(v.cost); if (!v.description || !Number.isFinite(v.cost) || v.cost < 0) return notify('Verifique a descrição e o custo.'); const record = { ...v, id: uid('maintenance'), assetId: item.id, locationId: currentLocationId(), createdAt: new Date().toISOString(), createdBy: currentUser.id }; data.assetMaintenance ||= []; data.assetMaintenance.push(record); if (v.status === 'Em curso') item.status = 'Em manutenção'; else if (v.status === 'Concluída' && item.status === 'Em manutenção') item.status = 'Activo'; audit('Manutenção de activo registada', `${item.code} · ${v.type}`, {entityType:'asset',entityId:item.id}); saveData(); closeModal(); renderAssets(); notify('Manutenção registada.'); });
+}
+function assetStatusModal(id) {
+  if (!canManage()) return notify('Apenas administradores e gerentes podem alterar activos.');
+  const item = (data.assets || []).find(row => row.id === id && row.locationId === currentLocationId()); if (!item) return;
+  openModal(`${modalHeader(`Estado · ${escapeHtml(item.name)}`,'Actualize a situação deste activo.')}<form id="assetStatusForm"><div class="modal-form"><label class="full">Estado<select name="status"><option ${item.status==='Activo'?'selected':''}>Activo</option><option ${item.status==='Em manutenção'?'selected':''}>Em manutenção</option><option ${item.status==='Inactivo'?'selected':''}>Inactivo</option><option ${item.status==='Alienado'?'selected':''}>Alienado</option></select></label></div><div class="modal-footer"><button type="button" class="btn secondary" data-close-modal>Cancelar</button><button class="btn primary">Guardar estado</button></div></form>`);
+  $('#assetStatusForm').addEventListener('submit', event => { event.preventDefault(); const status = new FormData(event.currentTarget).get('status'); const previous = item.status; item.status = status; item.updatedAt = new Date().toISOString(); audit('Estado do activo alterado', `${item.code} · ${previous} → ${status}`, {entityType:'asset',entityId:item.id}); saveData(); closeModal(); renderAssets(); notify('Estado do activo actualizado.'); });
 }
 
 function renderHR() {
@@ -2494,6 +2529,9 @@ document.addEventListener('click', event => {
   const editUser = event.target.closest('[data-edit-user]'); if (editUser) return userModal(userById(editUser.dataset.editUser));
   if (event.target.closest('#newLogisticsDelivery')) return logisticsDeliveryModal();
   if (event.target.closest('#newContract')) return contractModal();
+  if (event.target.closest('#newAsset')) return assetModal();
+  const assetMaintain = event.target.closest('[data-asset-maintain]'); if (assetMaintain) return assetMaintenanceModal(assetMaintain.dataset.assetMaintain);
+  const assetStatus = event.target.closest('[data-asset-status]'); if (assetStatus) return assetStatusModal(assetStatus.dataset.assetStatus);
   const contractRenew = event.target.closest('[data-contract-renew]'); if (contractRenew) return renewContract(contractRenew.dataset.contractRenew);
   const contractClose = event.target.closest('[data-contract-close]'); if (contractClose) return closeContract(contractClose.dataset.contractClose);
   const deliveryNext = event.target.closest('[data-delivery-next]'); if (deliveryNext) { const row=(data.deliveries||[]).find(x=>x.id===deliveryNext.dataset.deliveryNext); const next=({'Planeada':'Em preparação','Em preparação':'Em trânsito','Em trânsito':'Entregue'})[row?.status]; if(next) updateDeliveryStatus(row.id,next); return; }

@@ -37,6 +37,7 @@
         <button class="nav-link" data-view="hr"><i>♙</i> Recursos humanos</button>
         <button class="nav-link" data-view="logistics"><i>🚚</i> Transportes e logística</button>
         <button class="nav-link" data-view="contracts"><i>📑</i> Contratos e serviços</button>
+        <button class="nav-link" data-view="assets"><i>🧰</i> Activos e manutenção</button>
         <div class="nav-label" data-nav-group="analysis">Análise</div>
         <button class="nav-link" data-view="accounting"><i>▤</i> Contabilidade</button>
         <button class="nav-link" data-view="reports"><i>◒</i> Balanço & relatórios</button>
@@ -276,6 +277,13 @@
         <div id="contractsAlerts" aria-live="polite"></div>
         <article class="panel table-panel"><div class="panel-head"><div><h3>Contratos registados</h3><p>Os contratos próximos do fim aparecem como “A vencer”. Pode renovar ou encerrar cada registo.</p></div></div><div class="table-wrap"><table><thead><tr><th>Referência / tipo</th><th>Cliente / fornecedor</th><th>Serviço</th><th>Prazo</th><th>Valor</th><th>Estado</th><th>Acções</th></tr></thead><tbody id="contractsTable"></tbody></table></div></article>
         <p class="report-help">Esta área é um controlo administrativo. Ainda não gera automaticamente facturas, pagamentos, despesas, avisos por SMS/e-mail nem documentos legais assinados.</p>
+      </section>
+      <section class="view" id="assetsView">
+        <div class="section-head"><div><h2>Activos e manutenção</h2><p>Controle equipamentos, viaturas, computadores, mobiliário, garantias e intervenções.</p></div><button class="btn primary" id="newAsset" type="button">＋ Novo activo</button></div>
+        <div class="metric-grid compact" id="assetsMetrics"></div><div id="assetsAlerts" aria-live="polite"></div>
+        <article class="panel table-panel"><div class="panel-head"><div><h3>Património da empresa</h3><p>Registe os bens e acompanhe o seu estado actual.</p></div></div><div class="table-wrap"><table><thead><tr><th>Código / activo</th><th>Categoria</th><th>Marca / modelo</th><th>N.º série / matrícula</th><th>Aquisição</th><th>Valor</th><th>Estado</th><th>Acções</th></tr></thead><tbody id="assetsTable"></tbody></table></div></article>
+        <article class="panel table-panel"><div class="panel-head"><div><h3>Histórico de manutenção</h3><p>Revisões, reparações, inspecções e respectivos custos.</p></div></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Activo</th><th>Tipo</th><th>Descrição</th><th>Técnico</th><th>Custo</th><th>Estado</th></tr></thead><tbody id="assetMaintenanceTable"></tbody></table></div></article>
+        <p class="report-help">Os valores dos activos e custos de manutenção são informativos nesta etapa. Para efeitos contabilísticos, confirme a classificação e registe os movimentos no módulo apropriado, sem duplicar despesas.</p>
       </section>
       <section class="view" id="hrView"><div class="section-head"><div><h2>Recursos humanos</h2><p>Cadastro de funcionários, presenças e registo de pagamentos salariais.</p></div><button class="btn primary" id="hrNewEmployee" type="button">＋ Novo funcionário</button></div><div class="metric-grid" id="hrMetrics"></div><article class="panel report-panel"><div class="panel-head"><div><h3>Funcionários</h3><p>Dados e remuneração base por loja.</p></div></div><div class="table-wrap"><table><thead><tr><th>Funcionário</th><th>Departamento</th><th>Cargo</th><th>Telefone</th><th>Salário base</th><th>Estado</th><th>Acções</th></tr></thead><tbody id="hrEmployees"></tbody></table></div></article><article class="panel report-panel"><div class="panel-head"><div><h3>Histórico de pagamentos</h3><p>Salários, adiantamentos e prémios efectivamente pagos.</p></div></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Funcionário</th><th>Tipo</th><th>Valor</th><th>Observação</th></tr></thead><tbody id="hrHistory"></tbody></table></div></article></section>
       <section class="view" id="settingsView">

@@ -269,3 +269,12 @@ Foi adicionada uma área consolidada para acompanhar saldos em aberto de vendas 
 - Alertas visuais de vencimento, renovação com histórico de datas e utilizador, e encerramento de contratos.
 - Os registos ficam na colecção `contracts` da persistência existente; não exige migração SQL.
 - O módulo é administrativo: não cria automaticamente facturas, pagamentos, despesas, notificações externas ou documentos legais assinados.
+
+
+## Etapa 26 — Activos e manutenção
+
+- Cadastro de activos por loja/local, com código automático, categoria, marca/modelo, série/matrícula, data e valor de aquisição e fim de garantia.
+- Estados: Activo, Em manutenção, Inactivo e Alienado.
+- Registo de manutenção preventiva/correctiva, inspecções, revisões e reparações, com técnico, custo, estado e histórico.
+- Indicadores de património, activos em manutenção, valor de aquisição e manutenções registadas; alertas de garantias a terminar em 30 dias.
+- Os custos e valores patrimoniais são informativos e não criam automaticamente despesas, pagamentos ou lançamentos contabilísticos.

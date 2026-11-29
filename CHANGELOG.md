@@ -394,3 +394,8 @@ Todas as alterações relevantes deste projecto são documentadas neste ficheiro
 - Adicionada gestão de encomendas a fornecedores.
 - Adicionada recepção parcial e total com actualização do stock apenas na recepção.
 - Adicionados controlos de quantidades pendentes, movimentos e auditoria.
+
+
+## Etapa 26 — Gestão de activos e manutenção
+- Adicionado cadastro de património, controlo de estado, garantias e histórico de manutenção por local.
+- Custos de manutenção não geram movimentos financeiros automáticos.
