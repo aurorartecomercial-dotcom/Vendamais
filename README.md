@@ -249,3 +249,12 @@ Foi adicionada uma área consolidada para acompanhar saldos em aberto de vendas 
 - As encomendas ficam guardadas na colecção `purchaseOrders` da estrutura de dados existente; não é necessária migração SQL nesta etapa.
 
 **Nota:** o módulo de encomendas é operacionalmente distinto do registo de compra já existente. Compras antigas continuam inalteradas; para mercadoria encomendada, use primeiro a encomenda e depois a acção “Receber mercadoria”.
+
+## Etapa 24 — Transportes e logística
+
+- Módulo opcional `logistics`, activável pelo administrador em **Módulos ERP**.
+- Registo de entregas por local, com referência automática, data prevista, destinatário, telefone, endereço, motorista, viatura, venda relacionada, custo e observações.
+- Acompanhamento de estados: Planeada → Em preparação → Em trânsito → Entregue; também permite marcar como Não entregue.
+- Histórico de estados com data e utilizador, além de eventos na auditoria.
+- Os custos de transporte são informativos e não lançam automaticamente despesas nem movimentos de caixa; para contabilizar o custo, registe-o uma única vez no módulo de despesas.
+- Não exige migração SQL: os registos usam a persistência de dados existente e a nova colecção `deliveries` é inicializada durante a normalização.

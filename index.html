@@ -35,6 +35,7 @@
         <button class="nav-link" data-view="purchases"><i>⊞</i> Compras</button>
         <button class="nav-link" data-view="debts"><i>◷</i> Contas a receber/pagar</button>
         <button class="nav-link" data-view="hr"><i>♙</i> Recursos humanos</button>
+        <button class="nav-link" data-view="logistics"><i>🚚</i> Transportes e logística</button>
         <div class="nav-label" data-nav-group="analysis">Análise</div>
         <button class="nav-link" data-view="accounting"><i>▤</i> Contabilidade</button>
         <button class="nav-link" data-view="reports"><i>◒</i> Balanço & relatórios</button>
@@ -259,6 +260,13 @@
           </article>
         </div>
         <div class="report-pane" data-report-pane="sellers" hidden><div class="seller-filter panel"><label>Vendedor<select id="sellerReportFilter"><option value="all">Todos os vendedores</option></select></label><p>Escolha um vendedor para consultar exactamente o que vendeu por dia e por mês.</p></div><div class="metric-grid" id="sellerMetrics"></div><article class="panel report-panel"><div class="panel-head"><div><h3>Resumo por vendedor</h3><p>Faturação e valor médio apenas das vendas concluídas.</p></div></div><div class="table-wrap"><table><thead><tr><th>Vendedor</th><th>Vendas</th><th>Faturação c/ IVA</th><th>Média por venda</th><th>Por receber</th></tr></thead><tbody id="sellerPerformanceTable"></tbody></table></div></article><div class="seller-report-grid"><article class="panel report-panel"><div class="panel-head"><div><h3>Vendas por dia</h3><p>Fecho diário por vendedor.</p></div></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Vendedor</th><th>Vendas</th><th>Faturação</th><th>Média</th></tr></thead><tbody id="sellerDailyTable"></tbody></table></div></article><article class="panel report-panel"><div class="panel-head"><div><h3>Vendas por mês</h3><p>Consolidação mensal por vendedor.</p></div></div><div class="table-wrap"><table><thead><tr><th>Mês</th><th>Vendedor</th><th>Vendas</th><th>Faturação</th><th>Média</th></tr></thead><tbody id="sellerMonthlyTable"></tbody></table></div></article></div></div>
+      </section>
+
+      <section class="view" id="logisticsView">
+        <div class="section-head"><div><h2>Transportes e logística</h2><p>Planeie entregas, acompanhe motoristas e viaturas e registe custos de transporte.</p></div><button class="btn primary" id="newLogisticsDelivery" type="button">＋ Nova entrega</button></div>
+        <div class="metric-grid compact" id="logisticsMetrics"></div>
+        <article class="panel table-panel"><div class="panel-head"><div><h3>Entregas e acompanhamento</h3><p>Actualize o estado à medida que a entrega avança. O histórico regista utilizador, data e estado.</p></div></div><div class="table-wrap"><table><thead><tr><th>Referência / data</th><th>Destinatário</th><th>Endereço</th><th>Motorista / viatura</th><th>Venda</th><th>Custo</th><th>Estado</th><th>Acção</th></tr></thead><tbody id="deliveriesTable"></tbody></table></div></article>
+        <p class="report-help">Os custos de transporte são informativos nesta etapa. Para entrarem na contabilidade, registe-os uma única vez no módulo de despesas.</p>
       </section>
 
       <section class="view" id="hrView"><div class="section-head"><div><h2>Recursos humanos</h2><p>Cadastro de funcionários, presenças e registo de pagamentos salariais.</p></div><button class="btn primary" id="hrNewEmployee" type="button">＋ Novo funcionário</button></div><div class="metric-grid" id="hrMetrics"></div><article class="panel report-panel"><div class="panel-head"><div><h3>Funcionários</h3><p>Dados e remuneração base por loja.</p></div></div><div class="table-wrap"><table><thead><tr><th>Funcionário</th><th>Departamento</th><th>Cargo</th><th>Telefone</th><th>Salário base</th><th>Estado</th><th>Acções</th></tr></thead><tbody id="hrEmployees"></tbody></table></div></article><article class="panel report-panel"><div class="panel-head"><div><h3>Histórico de pagamentos</h3><p>Salários, adiantamentos e prémios efectivamente pagos.</p></div></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Funcionário</th><th>Tipo</th><th>Valor</th><th>Observação</th></tr></thead><tbody id="hrHistory"></tbody></table></div></article></section>

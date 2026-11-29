@@ -225,7 +225,7 @@ function blankData(previous = {}) {
 function normaliseData(candidate) {
   const base = blankData();
   const source = candidate && typeof candidate === 'object' && candidate.settings ? candidate : base;
-  const collections = ['employees', 'attendance', 'salaryPayments', 'inventoryCounts', 'purchaseOrders', 'suppliers', 'movements', 'receipts', 'supplierPayments', 'expensePayments', 'cashSessions', 'cashMovements', 'cashMovementRequests', 'treasuryMovements', 'treasuryReconciliations', 'returns', 'auditLog', 'transfers', 'expenses', 'journalEntries', 'restaurantTables', 'restaurantOrders'];
+  const collections = ['employees', 'attendance', 'salaryPayments', 'inventoryCounts', 'purchaseOrders', 'deliveries', 'suppliers', 'movements', 'receipts', 'supplierPayments', 'expensePayments', 'cashSessions', 'cashMovements', 'cashMovementRequests', 'treasuryMovements', 'treasuryReconciliations', 'returns', 'auditLog', 'transfers', 'expenses', 'journalEntries', 'restaurantTables', 'restaurantOrders'];
   const restored = { ...base, ...source, settings: { ...base.settings, ...source.settings }, meta: { ...base.meta, ...source.meta, schemaVersion: STORAGE_VERSION } };
   collections.forEach(key => { restored[key] = Array.isArray(source[key]) ? source[key] : []; });
   restored.locations = (Array.isArray(source.locations) && source.locations.length ? source.locations : base.locations).map(normaliseLocation);
@@ -246,7 +246,7 @@ function normaliseData(candidate) {
   restored.cashSessions = restored.cashSessions.map(session => ({ ...session, locationId: session.locationId || fallbackLocationId }));
   restored.transfers = restored.transfers.map(transfer => ({ ...transfer, fromLocationId: transfer.fromLocationId || fallbackLocationId, toLocationId: transfer.toLocationId || fallbackLocationId, items: Array.isArray(transfer.items) ? transfer.items : [] }));
   restored.integrations = { ...base.integrations, ...(source.integrations || {}) };
-  restored.settings.enabledModules = Array.isArray(source.settings?.enabledModules) ? [...new Set(source.settings.enabledModules.filter(key => ['commerce', 'restaurant', 'accounting', 'hr'].includes(key)))] : ['commerce'];
+  restored.settings.enabledModules = Array.isArray(source.settings?.enabledModules) ? [...new Set(source.settings.enabledModules.filter(key => ['commerce', 'restaurant', 'accounting', 'hr', 'logistics'].includes(key)))] : ['commerce'];
   restored.restaurantTables = restored.restaurantTables.map(table => ({ ...table, id: String(table.id || uid('table')), name: String(table.name || 'Mesa').trim(), locationId: String(table.locationId || fallbackLocationId), capacity: Math.max(1, Number(table.capacity || 4)), status: ['Livre', 'Ocupada', 'Reservada'].includes(table.status) ? table.status : 'Livre', active: table.active !== false }));
   restored.restaurantOrders = restored.restaurantOrders.map(order => ({ ...order, id: String(order.id || uid('order')), tableId: String(order.tableId || ''), locationId: String(order.locationId || fallbackLocationId), status: ['Recebido', 'Em preparação', 'Pronto', 'Servido', 'Cancelado'].includes(order.status) ? order.status : 'Recebido', items: Array.isArray(order.items) ? order.items : [] }));
   backfillFinancialJournal(restored);
@@ -323,12 +323,13 @@ const MODULE_CATALOG = Object.freeze([
   { id: 'hotel', name: 'Hotelaria', description: 'Quartos, hóspedes, reservas, check-in e check-out.', icon: '🏨', status: 'planned' },
   { id: 'accounting', name: 'Contabilidade', description: 'Partidas dobradas, plano de contas, diário geral, razão, balancete e demonstrações financeiras integradas.', icon: '📊', status: 'active', entryView: 'accounting' },
   { id: 'hr', name: 'Recursos humanos', description: 'Funcionários, presenças, adiantamentos e pagamentos salariais.', icon: '👥', status: 'active', entryView: 'hr' },
+  { id: 'logistics', name: 'Transportes e logística', description: 'Entregas, motoristas, viaturas, acompanhamento e custos de transporte.', icon: '🚚', status: 'active', entryView: 'logistics' },
   { id: 'school', name: 'Gestão escolar', description: 'Alunos, turmas, matrículas, avaliações e propinas.', icon: '🎓', status: 'planned' },
   { id: 'health', name: 'Gestão hospitalar', description: 'Pacientes, consultas, agenda e gestão clínica.', icon: '🏥', status: 'planned' }
 ]);
 const ROLE_VIEWS = {
-  Administrador: ['modules', 'admin', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'settings', 'restaurant', 'hr'],
-  Gerente: ['modules', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'restaurant', 'hr'],
+  Administrador: ['modules', 'admin', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'settings', 'restaurant', 'hr', 'logistics'],
+  Gerente: ['modules', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'restaurant', 'hr', 'logistics'],
   Vendedor: ['modules', 'dashboard', 'pos', 'cash', 'documents']
 };
 function canManage() { return currentUser?.role === 'Administrador' || currentUser?.role === 'Gerente'; }
@@ -360,7 +361,7 @@ function salesBetween(start, end) { return data.sales.filter(sale => { const tim
 function monthStart() { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`; }
 
 function setTitle(view) {
-  const titles = { modules: 'Módulos ERP', accounting: 'Contabilidade', admin: 'Painel administrativo', restaurant: 'Restaurante e bares', dashboard: isAdministrator() ? 'Visão geral' : 'Área operacional', pos: 'Nova venda', products: 'Produtos & stock', inventory: 'Inventário', customers: 'Clientes', suppliers: 'Fornecedores', purchases: 'Compras', debts: 'Contas a receber e a pagar', cash: 'Caixa & turnos', documents: 'Documentos comerciais', reports: 'Balanço & relatórios', settings: 'Definições', hr: 'Recursos humanos' };
+  const titles = { modules: 'Módulos ERP', accounting: 'Contabilidade', admin: 'Painel administrativo', restaurant: 'Restaurante e bares', dashboard: isAdministrator() ? 'Visão geral' : 'Área operacional', pos: 'Nova venda', products: 'Produtos & stock', inventory: 'Inventário', customers: 'Clientes', suppliers: 'Fornecedores', purchases: 'Compras', debts: 'Contas a receber e a pagar', cash: 'Caixa & turnos', documents: 'Documentos comerciais', reports: 'Balanço & relatórios', settings: 'Definições', hr: 'Recursos humanos', logistics: 'Transportes e logística' };
   $('#viewTitle').textContent = titles[view];
 }
 function canAccessView(view) {
@@ -368,6 +369,7 @@ function canAccessView(view) {
   if (view === 'admin' || view === 'settings') return isAdministrator();
   if (view === 'restaurant' && !(data.settings.enabledModules || ['commerce']).includes('restaurant')) return false;
   if (view === 'accounting' && (!(data.settings.enabledModules || ['commerce']).includes('accounting') || isSeller())) return false;
+  if (view === 'logistics' && (!(data.settings.enabledModules || ['commerce']).includes('logistics') || isSeller())) return false;
   if (currentUser.viewPermissions && Object.hasOwn(currentUser.viewPermissions, view)) return currentUser.viewPermissions[view] === true;
   return true;
 }
@@ -388,7 +390,7 @@ function applyRoleInterface() {
   if (dashboardLink) dashboardLink.innerHTML = `<i>▦</i> ${isAdministrator() ? 'Visão geral' : 'Área operacional'}`;
   const navigationGroups = {
     operations: ['dashboard', 'pos', 'cash', 'documents', 'restaurant'],
-    management: ['products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'hr'],
+    management: ['products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'hr', 'logistics'],
     analysis: ['reports', 'accounting'],
     administration: ['admin', 'settings']
   };
@@ -424,6 +426,7 @@ function renderView(view) {
   if (view === 'admin') renderAdminWorkspace();
   if (view === 'restaurant') renderRestaurant();
   if (view === 'hr') renderHR();
+  if (view === 'logistics') renderLogistics();
   if (view === 'dashboard') renderDashboard();
   if (view === 'pos') renderPos();
   if (view === 'products') renderProducts();
@@ -474,7 +477,7 @@ function openModule(moduleId) {
   const module = MODULE_CATALOG.find(item => item.id === moduleId);
   if (!module || module.status !== 'active') return notify('Este módulo ainda não está disponível.');
   if (!(data.settings.enabledModules || ['commerce']).includes(module.id)) return notify('Este módulo está desactivado nesta empresa.');
-  if (module.id === 'commerce' || module.id === 'restaurant' || module.id === 'accounting') return showView(module.entryView);
+  if (module.entryView) return showView(module.entryView);
 }
 
 function toggleCompanyModule(moduleId) {
@@ -488,6 +491,43 @@ function toggleCompanyModule(moduleId) {
   saveData(); renderModuleCatalog(); notify(`${module.name}: ${enabled ? 'desactivado' : 'activado'}.`);
 }
 let restaurantDraftItems = [];
+
+function renderLogistics() {
+  const rows = (data.deliveries || []).filter(item => item.locationId === currentLocationId()).sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const today = dateISO(0);
+  const active = rows.filter(item => !['Entregue','Cancelada','Não entregue'].includes(item.status));
+  const done = rows.filter(item => item.status === 'Entregue' && String(item.deliveryDate || '').slice(0,10) === today);
+  const host = $('#deliveriesTable'); if (!host) return;
+  $('#logisticsMetrics').innerHTML = [['Entregas em aberto', active.length], ['Entregues hoje', done.length], ['Custo de transporte registado', money(sum(rows, item => item.transportCost))]].map(([label,value]) => `<article class="metric-card"><div class="metric-top"><span>${label}</span></div><div class="value">${value}</div></article>`).join('');
+  host.innerHTML = rows.length ? rows.map(item => {
+    const next = ({'Planeada':'Em preparação','Em preparação':'Em trânsito','Em trânsito':'Entregue'})[item.status];
+    const sale = data.sales.find(s => s.id === item.saleId);
+    return `<tr><td><b>${escapeHtml(item.reference)}</b><br><small>${shortDate(item.deliveryDate)}</small></td><td>${escapeHtml(item.recipient || '—')}<br><small>${escapeHtml(item.phone || '')}</small></td><td>${escapeHtml(item.address || '—')}</td><td>${escapeHtml(item.driver || '—')}<br><small>${escapeHtml(item.vehicle || '')}</small></td><td>${sale ? escapeHtml(sale.reference) : '—'}</td><td class="money">${money(item.transportCost)}</td><td><span class="status ${item.status==='Entregue'?'completed':(['Cancelada','Não entregue'].includes(item.status)?'danger':'pending')}">${escapeHtml(item.status)}</span></td><td>${next ? `<button class="action-btn" data-delivery-next="${escapeHtml(item.id)}">${next}</button>` : '—'} ${!['Entregue','Cancelada','Não entregue'].includes(item.status) ? `<button class="action-btn" data-delivery-fail="${escapeHtml(item.id)}">Não entregue</button>` : ''}</td></tr>`;
+  }).join('') : '<tr><td colspan="8">Ainda não existem entregas neste local.</td></tr>';
+}
+function logisticsDeliveryModal() {
+  if (!canManage()) return notify('Apenas administradores e gerentes podem gerir entregas.');
+  const saleOptions = data.sales.filter(s => s.locationId === currentLocationId() && s.status !== 'Devolvida').map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.reference)} · ${escapeHtml(saleCustomerName(s))}</option>`).join('');
+  openModal(`${modalHeader('Nova entrega','Registe o destinatário, endereço, motorista e transporte.')}<form id="logisticsDeliveryForm"><div class="modal-form"><label>Venda relacionada (opcional)<select name="saleId"><option value="">Sem venda associada</option>${saleOptions}</select></label><label>Data prevista<input name="deliveryDate" type="date" value="${dateISO(0)}" required /></label><label>Destinatário<input name="recipient" required maxlength="120" /></label><label>Telefone<input name="phone" maxlength="40" /></label><label class="full">Endereço de entrega<input name="address" required maxlength="240" placeholder="Rua, bairro, município" /></label><label>Motorista<input name="driver" maxlength="100" /></label><label>Viatura / matrícula<input name="vehicle" maxlength="80" /></label><label>Custo de transporte (Kz)<input name="transportCost" type="number" min="0" step="0.01" value="0" required /></label><label class="full">Observações<input name="note" maxlength="240" /></label></div><p class="modal-note">O custo fica registado para controlo logístico. Não cria automaticamente uma despesa nem movimenta o caixa, para evitar duplicação contabilística.</p><div class="modal-footer"><button type="button" class="btn secondary" data-close-modal>Cancelar</button><button class="btn primary">Criar entrega</button></div></form>`);
+  $('#logisticsDeliveryForm').addEventListener('submit', event => {
+    event.preventDefault(); const v = Object.fromEntries(new FormData(event.currentTarget));
+    v.recipient = v.recipient.trim(); v.address = v.address.trim(); v.transportCost = Number(v.transportCost);
+    if (!v.recipient || !v.address || !Number.isFinite(v.transportCost) || v.transportCost < 0) return notify('Verifique o destinatário, endereço e custo.');
+    const sale = data.sales.find(s => s.id === v.saleId); if (sale && !v.phone) v.phone = saleCustomer(sale).phone || '';
+    const delivery = { ...v, id: uid('delivery'), reference: nextReference('ENT', data.deliveries || []), locationId: currentLocationId(), status: 'Planeada', createdAt: new Date().toISOString(), createdBy: currentUser.id, history: [{status:'Planeada',date:new Date().toISOString(),userId:currentUser.id}] };
+    data.deliveries ||= []; data.deliveries.push(delivery); audit('Entrega criada', `${delivery.reference} · ${delivery.recipient}`, {entityType:'logistics',entityId:delivery.id}); saveData(); closeModal(); renderLogistics(); notify(`Entrega ${delivery.reference} criada.`);
+  });
+}
+function updateDeliveryStatus(id, status) {
+  if (!canManage()) return notify('Apenas administradores e gerentes podem actualizar entregas.');
+  const item = (data.deliveries || []).find(row => row.id === id && row.locationId === currentLocationId()); if (!item) return;
+  const allowed = ({'Planeada':'Em preparação','Em preparação':'Em trânsito','Em trânsito':'Entregue'});
+  if (status !== 'Não entregue' && status !== 'Cancelada' && allowed[item.status] !== status) return notify('Esta alteração de estado não é permitida.');
+  if (status === 'Não entregue' && !confirm('Confirmar que esta entrega não foi realizada?')) return;
+  if (status === 'Cancelada' && !confirm('Confirma cancelar esta entrega?')) return;
+  item.status = status; item.history ||= []; item.history.push({status,date:new Date().toISOString(),userId:currentUser.id});
+  audit('Estado da entrega actualizado', `${item.reference} · ${status}`, {entityType:'logistics',entityId:item.id}); saveData(); renderLogistics(); notify(`Estado actualizado: ${status}.`);
+}
 
 function renderHR() {
   const employees = (data.employees || []).filter(item => item.locationId === currentLocationId());
@@ -2405,6 +2445,9 @@ document.addEventListener('click', event => {
   if (event.target.closest('#newUser')) return userModal();
   if (event.target.closest('#changeOwnPin')) return changePinModal(currentUser);
   const editUser = event.target.closest('[data-edit-user]'); if (editUser) return userModal(userById(editUser.dataset.editUser));
+  if (event.target.closest('#newLogisticsDelivery')) return logisticsDeliveryModal();
+  const deliveryNext = event.target.closest('[data-delivery-next]'); if (deliveryNext) { const row=(data.deliveries||[]).find(x=>x.id===deliveryNext.dataset.deliveryNext); const next=({'Planeada':'Em preparação','Em preparação':'Em trânsito','Em trânsito':'Entregue'})[row?.status]; if(next) updateDeliveryStatus(row.id,next); return; }
+  const deliveryFail = event.target.closest('[data-delivery-fail]'); if (deliveryFail) return updateDeliveryStatus(deliveryFail.dataset.deliveryFail,'Não entregue');
   if (event.target.closest('#hrNewEmployee')) return hrEmployeeModal();
   const hrEdit=event.target.closest('[data-hr-edit]'); if(hrEdit) return hrEmployeeModal(data.employees.find(x=>x.id===hrEdit.dataset.hrEdit));
   const hrAttend=event.target.closest('[data-hr-attend]'); if(hrAttend) return hrRecordModal(data.employees.find(x=>x.id===hrAttend.dataset.hrAttend),'attendance');
