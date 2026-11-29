@@ -225,7 +225,7 @@ function blankData(previous = {}) {
 function normaliseData(candidate) {
   const base = blankData();
   const source = candidate && typeof candidate === 'object' && candidate.settings ? candidate : base;
-  const collections = ['employees', 'attendance', 'salaryPayments', 'inventoryCounts', 'purchaseOrders', 'deliveries', 'suppliers', 'movements', 'receipts', 'supplierPayments', 'expensePayments', 'cashSessions', 'cashMovements', 'cashMovementRequests', 'treasuryMovements', 'treasuryReconciliations', 'returns', 'auditLog', 'transfers', 'expenses', 'journalEntries', 'restaurantTables', 'restaurantOrders'];
+  const collections = ['employees', 'attendance', 'salaryPayments', 'inventoryCounts', 'purchaseOrders', 'deliveries', 'contracts', 'suppliers', 'movements', 'receipts', 'supplierPayments', 'expensePayments', 'cashSessions', 'cashMovements', 'cashMovementRequests', 'treasuryMovements', 'treasuryReconciliations', 'returns', 'auditLog', 'transfers', 'expenses', 'journalEntries', 'restaurantTables', 'restaurantOrders'];
   const restored = { ...base, ...source, settings: { ...base.settings, ...source.settings }, meta: { ...base.meta, ...source.meta, schemaVersion: STORAGE_VERSION } };
   collections.forEach(key => { restored[key] = Array.isArray(source[key]) ? source[key] : []; });
   restored.locations = (Array.isArray(source.locations) && source.locations.length ? source.locations : base.locations).map(normaliseLocation);
@@ -246,7 +246,7 @@ function normaliseData(candidate) {
   restored.cashSessions = restored.cashSessions.map(session => ({ ...session, locationId: session.locationId || fallbackLocationId }));
   restored.transfers = restored.transfers.map(transfer => ({ ...transfer, fromLocationId: transfer.fromLocationId || fallbackLocationId, toLocationId: transfer.toLocationId || fallbackLocationId, items: Array.isArray(transfer.items) ? transfer.items : [] }));
   restored.integrations = { ...base.integrations, ...(source.integrations || {}) };
-  restored.settings.enabledModules = Array.isArray(source.settings?.enabledModules) ? [...new Set(source.settings.enabledModules.filter(key => ['commerce', 'restaurant', 'accounting', 'hr', 'logistics'].includes(key)))] : ['commerce'];
+  restored.settings.enabledModules = Array.isArray(source.settings?.enabledModules) ? [...new Set(source.settings.enabledModules.filter(key => ['commerce', 'restaurant', 'accounting', 'hr', 'logistics', 'contracts'].includes(key)))] : ['commerce'];
   restored.restaurantTables = restored.restaurantTables.map(table => ({ ...table, id: String(table.id || uid('table')), name: String(table.name || 'Mesa').trim(), locationId: String(table.locationId || fallbackLocationId), capacity: Math.max(1, Number(table.capacity || 4)), status: ['Livre', 'Ocupada', 'Reservada'].includes(table.status) ? table.status : 'Livre', active: table.active !== false }));
   restored.restaurantOrders = restored.restaurantOrders.map(order => ({ ...order, id: String(order.id || uid('order')), tableId: String(order.tableId || ''), locationId: String(order.locationId || fallbackLocationId), status: ['Recebido', 'Em preparação', 'Pronto', 'Servido', 'Cancelado'].includes(order.status) ? order.status : 'Recebido', items: Array.isArray(order.items) ? order.items : [] }));
   backfillFinancialJournal(restored);
@@ -324,12 +324,13 @@ const MODULE_CATALOG = Object.freeze([
   { id: 'accounting', name: 'Contabilidade', description: 'Partidas dobradas, plano de contas, diário geral, razão, balancete e demonstrações financeiras integradas.', icon: '📊', status: 'active', entryView: 'accounting' },
   { id: 'hr', name: 'Recursos humanos', description: 'Funcionários, presenças, adiantamentos e pagamentos salariais.', icon: '👥', status: 'active', entryView: 'hr' },
   { id: 'logistics', name: 'Transportes e logística', description: 'Entregas, motoristas, viaturas, acompanhamento e custos de transporte.', icon: '🚚', status: 'active', entryView: 'logistics' },
+  { id: 'contracts', name: 'Contratos e serviços', description: 'Contratos com clientes e fornecedores, serviços, prazos, renovações e alertas.', icon: '📑', status: 'active', entryView: 'contracts' },
   { id: 'school', name: 'Gestão escolar', description: 'Alunos, turmas, matrículas, avaliações e propinas.', icon: '🎓', status: 'planned' },
   { id: 'health', name: 'Gestão hospitalar', description: 'Pacientes, consultas, agenda e gestão clínica.', icon: '🏥', status: 'planned' }
 ]);
 const ROLE_VIEWS = {
-  Administrador: ['modules', 'admin', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'settings', 'restaurant', 'hr', 'logistics'],
-  Gerente: ['modules', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'restaurant', 'hr', 'logistics'],
+  Administrador: ['modules', 'admin', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'settings', 'restaurant', 'hr', 'logistics', 'contracts'],
+  Gerente: ['modules', 'dashboard', 'pos', 'products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'cash', 'documents', 'reports', 'accounting', 'restaurant', 'hr', 'logistics', 'contracts'],
   Vendedor: ['modules', 'dashboard', 'pos', 'cash', 'documents']
 };
 function canManage() { return currentUser?.role === 'Administrador' || currentUser?.role === 'Gerente'; }
@@ -361,7 +362,7 @@ function salesBetween(start, end) { return data.sales.filter(sale => { const tim
 function monthStart() { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`; }
 
 function setTitle(view) {
-  const titles = { modules: 'Módulos ERP', accounting: 'Contabilidade', admin: 'Painel administrativo', restaurant: 'Restaurante e bares', dashboard: isAdministrator() ? 'Visão geral' : 'Área operacional', pos: 'Nova venda', products: 'Produtos & stock', inventory: 'Inventário', customers: 'Clientes', suppliers: 'Fornecedores', purchases: 'Compras', debts: 'Contas a receber e a pagar', cash: 'Caixa & turnos', documents: 'Documentos comerciais', reports: 'Balanço & relatórios', settings: 'Definições', hr: 'Recursos humanos', logistics: 'Transportes e logística' };
+  const titles = { modules: 'Módulos ERP', accounting: 'Contabilidade', admin: 'Painel administrativo', restaurant: 'Restaurante e bares', dashboard: isAdministrator() ? 'Visão geral' : 'Área operacional', pos: 'Nova venda', products: 'Produtos & stock', inventory: 'Inventário', customers: 'Clientes', suppliers: 'Fornecedores', purchases: 'Compras', debts: 'Contas a receber e a pagar', cash: 'Caixa & turnos', documents: 'Documentos comerciais', reports: 'Balanço & relatórios', settings: 'Definições', hr: 'Recursos humanos', logistics: 'Transportes e logística', contracts: 'Contratos e serviços' };
   $('#viewTitle').textContent = titles[view];
 }
 function canAccessView(view) {
@@ -370,6 +371,7 @@ function canAccessView(view) {
   if (view === 'restaurant' && !(data.settings.enabledModules || ['commerce']).includes('restaurant')) return false;
   if (view === 'accounting' && (!(data.settings.enabledModules || ['commerce']).includes('accounting') || isSeller())) return false;
   if (view === 'logistics' && (!(data.settings.enabledModules || ['commerce']).includes('logistics') || isSeller())) return false;
+  if (view === 'contracts' && (!(data.settings.enabledModules || ['commerce']).includes('contracts') || isSeller())) return false;
   if (currentUser.viewPermissions && Object.hasOwn(currentUser.viewPermissions, view)) return currentUser.viewPermissions[view] === true;
   return true;
 }
@@ -390,7 +392,7 @@ function applyRoleInterface() {
   if (dashboardLink) dashboardLink.innerHTML = `<i>▦</i> ${isAdministrator() ? 'Visão geral' : 'Área operacional'}`;
   const navigationGroups = {
     operations: ['dashboard', 'pos', 'cash', 'documents', 'restaurant'],
-    management: ['products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'hr', 'logistics'],
+    management: ['products', 'inventory', 'customers', 'suppliers', 'purchases', 'debts', 'hr', 'logistics', 'contracts'],
     analysis: ['reports', 'accounting'],
     administration: ['admin', 'settings']
   };
@@ -427,6 +429,7 @@ function renderView(view) {
   if (view === 'restaurant') renderRestaurant();
   if (view === 'hr') renderHR();
   if (view === 'logistics') renderLogistics();
+  if (view === 'contracts') renderContracts();
   if (view === 'dashboard') renderDashboard();
   if (view === 'pos') renderPos();
   if (view === 'products') renderProducts();
@@ -527,6 +530,50 @@ function updateDeliveryStatus(id, status) {
   if (status === 'Cancelada' && !confirm('Confirma cancelar esta entrega?')) return;
   item.status = status; item.history ||= []; item.history.push({status,date:new Date().toISOString(),userId:currentUser.id});
   audit('Estado da entrega actualizado', `${item.reference} · ${status}`, {entityType:'logistics',entityId:item.id}); saveData(); renderLogistics(); notify(`Estado actualizado: ${status}.`);
+}
+
+function contractDaysLeft(endDate) {
+  if (!endDate) return null;
+  const end = new Date(`${endDate}T23:59:59`).getTime();
+  return Math.ceil((end - Date.now()) / 86400000);
+}
+function renderContracts() {
+  const rows = (data.contracts || []).filter(item => item.locationId === currentLocationId()).sort((a,b) => String(a.endDate).localeCompare(String(b.endDate)));
+  const today = dateISO(0);
+  const active = rows.filter(item => item.status === 'Activo' && item.endDate >= today);
+  const due = active.filter(item => { const days = contractDaysLeft(item.endDate); return days !== null && days >= 0 && days <= 30; });
+  const expired = rows.filter(item => item.status !== 'Encerrado' && item.endDate < today);
+  const host = $('#contractsTable'); if (!host) return;
+  $('#contractsMetrics').innerHTML = [['Contratos activos', active.length], ['A vencer em 30 dias', due.length], ['Contratos expirados', expired.length], ['Valor contratado', money(sum(active, item => item.amount))]].map(([label,value]) => `<article class="metric-card"><div class="metric-top"><span>${label}</span></div><div class="value">${value}</div></article>`).join('');
+  $('#contractsAlerts').innerHTML = due.length ? `<div class="contract-alert warning"><b>Atenção:</b> ${due.length} contrato(s) vencem nos próximos 30 dias: ${due.map(item => `${escapeHtml(item.reference)} (${contractDaysLeft(item.endDate)} dia(s))`).join(', ')}.</div>` : '<div class="contract-alert success">Não há contratos activos a vencer nos próximos 30 dias.</div>';
+  host.innerHTML = rows.length ? rows.map(item => {
+    const days = contractDaysLeft(item.endDate);
+    const state = item.status === 'Encerrado' ? 'Encerrado' : days < 0 ? 'Expirado' : days <= 30 ? 'A vencer' : 'Activo';
+    return `<tr><td><b>${escapeHtml(item.reference)}</b><br><small>${escapeHtml(item.type)}</small></td><td>${escapeHtml(item.counterparty)}</td><td>${escapeHtml(item.service)}${item.renewals?.length ? `<br><small>${item.renewals.length} renovação(ões)</small>` : ''}</td><td>${shortDate(item.startDate)}<br><small>até ${shortDate(item.endDate)}</small></td><td class="money">${money(item.amount)}</td><td><span class="status ${state==='Activo'?'completed':state==='Encerrado'?'danger':'pending'}">${state}</span></td><td><button class="action-btn" data-contract-renew="${escapeHtml(item.id)}">Renovar</button> <button class="action-btn" data-contract-close="${escapeHtml(item.id)}">Encerrar</button></td></tr>`;
+  }).join('') : emptyRow(7, 'Ainda não existem contratos registados.');
+}
+function contractModal() {
+  if (!canManage()) return notify('Apenas administradores e gerentes podem gerir contratos.');
+  openModal(`${modalHeader('Novo contrato','Registe o cliente ou fornecedor, o serviço, o valor e o prazo.')}<form id="contractForm"><div class="modal-form"><label>Tipo de contrato<select name="type"><option>Cliente</option><option>Fornecedor</option><option>Prestação de serviços</option><option>Arrendamento</option><option>Manutenção</option><option>Outro</option></select></label><label>Cliente / fornecedor<input name="counterparty" required maxlength="140" /></label><label class="full">Serviço ou objecto do contrato<input name="service" required maxlength="180" /></label><label>Data de início<input name="startDate" type="date" value="${dateISO(0)}" required /></label><label>Data de fim<input name="endDate" type="date" value="${dateISO(365)}" required /></label><label>Valor do contrato (Kz)<input name="amount" type="number" min="0" step="0.01" value="0" required /></label><label>Periodicidade<select name="frequency"><option>Único</option><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select></label><label class="full">Observações<input name="notes" maxlength="400" /></label></div><p class="modal-note">O registo controla o contrato e os seus prazos. Não cria facturas, recebimentos, pagamentos ou despesas automaticamente.</p><div class="modal-footer"><button type="button" class="btn secondary" data-close-modal>Cancelar</button><button class="btn primary">Guardar contrato</button></div></form>`);
+  $('#contractForm').addEventListener('submit', event => {
+    event.preventDefault(); const v = Object.fromEntries(new FormData(event.currentTarget));
+    v.counterparty = v.counterparty.trim(); v.service = v.service.trim(); v.amount = Number(v.amount);
+    if (!v.counterparty || !v.service || !Number.isFinite(v.amount) || v.amount < 0 || v.endDate < v.startDate) return notify('Verifique os dados e confirme que a data de fim não é anterior à data de início.');
+    const contract = { ...v, id: uid('contract'), reference: nextReference('CTR', data.contracts || []), locationId: currentLocationId(), status: 'Activo', createdAt: new Date().toISOString(), createdBy: currentUser.id, renewals: [] };
+    data.contracts ||= []; data.contracts.push(contract); audit('Contrato criado', `${contract.reference} · ${contract.counterparty}`, {entityType:'contract',entityId:contract.id}); saveData(); closeModal(); renderContracts(); notify(`Contrato ${contract.reference} guardado.`);
+  });
+}
+function renewContract(id) {
+  if (!canManage()) return notify('Sem permissão para renovar contratos.');
+  const item = (data.contracts || []).find(row => row.id === id && row.locationId === currentLocationId()); if (!item || item.status === 'Encerrado') return;
+  openModal(`${modalHeader(`Renovar ${escapeHtml(item.reference)}`,'Indique a nova data de fim do contrato.')}<form id="contractRenewForm"><div class="modal-form"><label>Data de fim actual<input value="${escapeHtml(item.endDate)}" disabled /></label><label>Nova data de fim<input name="endDate" type="date" min="${dateISO(1)}" value="${dateISO(365)}" required /></label></div><div class="modal-footer"><button type="button" class="btn secondary" data-close-modal>Cancelar</button><button class="btn primary">Confirmar renovação</button></div></form>`);
+  $('#contractRenewForm').addEventListener('submit', event => { event.preventDefault(); const endDate = new FormData(event.currentTarget).get('endDate'); if (endDate <= item.endDate) return notify('A nova data deve ser posterior à data de fim actual.'); item.renewals ||= []; item.renewals.push({previousEndDate:item.endDate,newEndDate:endDate,date:new Date().toISOString(),userId:currentUser.id}); item.endDate = endDate; item.status = 'Activo'; audit('Contrato renovado', `${item.reference} · até ${endDate}`, {entityType:'contract',entityId:item.id}); saveData(); closeModal(); renderContracts(); notify('Contrato renovado com sucesso.'); });
+}
+function closeContract(id) {
+  if (!canManage()) return notify('Sem permissão para encerrar contratos.');
+  const item = (data.contracts || []).find(row => row.id === id && row.locationId === currentLocationId()); if (!item || item.status === 'Encerrado') return;
+  if (!confirm(`Confirma encerrar o contrato ${item.reference}?`)) return;
+  item.status = 'Encerrado'; item.closedAt = new Date().toISOString(); item.closedBy = currentUser.id; audit('Contrato encerrado', item.reference, {entityType:'contract',entityId:item.id}); saveData(); renderContracts(); notify('Contrato encerrado.');
 }
 
 function renderHR() {
@@ -2446,6 +2493,9 @@ document.addEventListener('click', event => {
   if (event.target.closest('#changeOwnPin')) return changePinModal(currentUser);
   const editUser = event.target.closest('[data-edit-user]'); if (editUser) return userModal(userById(editUser.dataset.editUser));
   if (event.target.closest('#newLogisticsDelivery')) return logisticsDeliveryModal();
+  if (event.target.closest('#newContract')) return contractModal();
+  const contractRenew = event.target.closest('[data-contract-renew]'); if (contractRenew) return renewContract(contractRenew.dataset.contractRenew);
+  const contractClose = event.target.closest('[data-contract-close]'); if (contractClose) return closeContract(contractClose.dataset.contractClose);
   const deliveryNext = event.target.closest('[data-delivery-next]'); if (deliveryNext) { const row=(data.deliveries||[]).find(x=>x.id===deliveryNext.dataset.deliveryNext); const next=({'Planeada':'Em preparação','Em preparação':'Em trânsito','Em trânsito':'Entregue'})[row?.status]; if(next) updateDeliveryStatus(row.id,next); return; }
   const deliveryFail = event.target.closest('[data-delivery-fail]'); if (deliveryFail) return updateDeliveryStatus(deliveryFail.dataset.deliveryFail,'Não entregue');
   if (event.target.closest('#hrNewEmployee')) return hrEmployeeModal();

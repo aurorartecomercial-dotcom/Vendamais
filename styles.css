@@ -369,3 +369,5 @@
 
 /* Etapa 21 — contagem física de stock */
 .inventory-count-list{max-height:42vh;overflow:auto;border:1px solid var(--border);border-radius:9px;padding:8px}.inventory-count-row{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(90px,120px);align-items:center;gap:12px;padding:9px 5px;border-bottom:1px solid var(--border)}.inventory-count-row:last-child{border-bottom:0}.inventory-count-row span{min-width:0}.inventory-count-row b,.inventory-count-row small{display:block}.inventory-count-row small{font-size:10px;color:var(--muted);margin-top:3px}.inventory-count-row input{width:100%;min-width:0}
+
+.contract-alert{padding:13px 16px;border-radius:9px;margin:0 0 18px;font-size:12px;line-height:1.55}.contract-alert.warning{background:#fff4df;border:1px solid #f1d49a;color:#80520c}.contract-alert.success{background:#eaf6ef;border:1px solid #c7e7d3;color:#176044}

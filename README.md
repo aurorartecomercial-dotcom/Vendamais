@@ -258,3 +258,14 @@ Foi adicionada uma área consolidada para acompanhar saldos em aberto de vendas 
 - Histórico de estados com data e utilizador, além de eventos na auditoria.
 - Os custos de transporte são informativos e não lançam automaticamente despesas nem movimentos de caixa; para contabilizar o custo, registe-o uma única vez no módulo de despesas.
 - Não exige migração SQL: os registos usam a persistência de dados existente e a nova colecção `deliveries` é inicializada durante a normalização.
+
+
+## Etapa 25 — Gestão de contratos e serviços
+
+- Módulo opcional `contracts`, activável pelo Administrador em **Módulos ERP**.
+- Registo de contratos por tipo, cliente/fornecedor, serviço ou objecto, datas de início e fim, valor, periodicidade e observações.
+- Referência automática, associação ao local de operação e registo do utilizador que criou o contrato.
+- Indicadores de contratos activos, contratos a vencer em 30 dias, contratos expirados e valor contratado.
+- Alertas visuais de vencimento, renovação com histórico de datas e utilizador, e encerramento de contratos.
+- Os registos ficam na colecção `contracts` da persistência existente; não exige migração SQL.
+- O módulo é administrativo: não cria automaticamente facturas, pagamentos, despesas, notificações externas ou documentos legais assinados.

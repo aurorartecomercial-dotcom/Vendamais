@@ -36,6 +36,7 @@
         <button class="nav-link" data-view="debts"><i>◷</i> Contas a receber/pagar</button>
         <button class="nav-link" data-view="hr"><i>♙</i> Recursos humanos</button>
         <button class="nav-link" data-view="logistics"><i>🚚</i> Transportes e logística</button>
+        <button class="nav-link" data-view="contracts"><i>📑</i> Contratos e serviços</button>
         <div class="nav-label" data-nav-group="analysis">Análise</div>
         <button class="nav-link" data-view="accounting"><i>▤</i> Contabilidade</button>
         <button class="nav-link" data-view="reports"><i>◒</i> Balanço & relatórios</button>
@@ -269,6 +270,13 @@
         <p class="report-help">Os custos de transporte são informativos nesta etapa. Para entrarem na contabilidade, registe-os uma única vez no módulo de despesas.</p>
       </section>
 
+      <section class="view" id="contractsView">
+        <div class="section-head"><div><h2>Contratos e serviços</h2><p>Registe contratos, acompanhe prazos, valores e renovações com clientes e fornecedores.</p></div><button class="btn primary" id="newContract" type="button">＋ Novo contrato</button></div>
+        <div class="metric-grid compact" id="contractsMetrics"></div>
+        <div id="contractsAlerts" aria-live="polite"></div>
+        <article class="panel table-panel"><div class="panel-head"><div><h3>Contratos registados</h3><p>Os contratos próximos do fim aparecem como “A vencer”. Pode renovar ou encerrar cada registo.</p></div></div><div class="table-wrap"><table><thead><tr><th>Referência / tipo</th><th>Cliente / fornecedor</th><th>Serviço</th><th>Prazo</th><th>Valor</th><th>Estado</th><th>Acções</th></tr></thead><tbody id="contractsTable"></tbody></table></div></article>
+        <p class="report-help">Esta área é um controlo administrativo. Ainda não gera automaticamente facturas, pagamentos, despesas, avisos por SMS/e-mail nem documentos legais assinados.</p>
+      </section>
       <section class="view" id="hrView"><div class="section-head"><div><h2>Recursos humanos</h2><p>Cadastro de funcionários, presenças e registo de pagamentos salariais.</p></div><button class="btn primary" id="hrNewEmployee" type="button">＋ Novo funcionário</button></div><div class="metric-grid" id="hrMetrics"></div><article class="panel report-panel"><div class="panel-head"><div><h3>Funcionários</h3><p>Dados e remuneração base por loja.</p></div></div><div class="table-wrap"><table><thead><tr><th>Funcionário</th><th>Departamento</th><th>Cargo</th><th>Telefone</th><th>Salário base</th><th>Estado</th><th>Acções</th></tr></thead><tbody id="hrEmployees"></tbody></table></div></article><article class="panel report-panel"><div class="panel-head"><div><h3>Histórico de pagamentos</h3><p>Salários, adiantamentos e prémios efectivamente pagos.</p></div></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Funcionário</th><th>Tipo</th><th>Valor</th><th>Observação</th></tr></thead><tbody id="hrHistory"></tbody></table></div></article></section>
       <section class="view" id="settingsView">
         <div class="section-head"><div><h2>Definições</h2><p>Gestão de lojas, vendedores, dados da empresa, impostos e cópias de segurança.</p></div></div>
