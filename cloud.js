@@ -60,9 +60,11 @@ window.VendaMaisCloud = (() => {
   function blankCompanyState(source = {}) {
     const state = clone(source || {});
     const zeroCosts = { Renda: 0, Energia: 0, Água: 0, Internet: 0, Salários: 0, Segurança: 0, Outros: 0 };
-    for (const key of ['products','customers','suppliers','sales','purchases','movements','receipts','supplierPayments','transfers','cashSessions','cashMovements','cashMovementRequests','treasuryMovements','expenses','returns','auditLog','journalEntries']) state[key] = [];
+    for (const key of ['products','customers','suppliers','sales','purchases','movements','receipts','supplierPayments','transfers','cashSessions','cashMovements','cashMovementRequests','treasuryMovements','treasuryReconciliations','treasuryStatementLines','expenses','returns','auditLog','journalEntries']) state[key] = [];
     state.locations = (state.locations || []).map(location => ({ ...location, fixedCosts: { ...zeroCosts } }));
     state.treasuryOpeningBalances = {};
+    state.treasuryReconciliations = [];
+    state.treasuryStatementLines = [];
     if (!state.locations.length) state.locations = [{ id: 'loc_main', name: 'Loja principal', type: 'Loja', active: true, fixedCosts: { ...zeroCosts } }];
     state.settings = { ...(state.settings || {}), activeLocationId: state.locations[0].id };
     return state;

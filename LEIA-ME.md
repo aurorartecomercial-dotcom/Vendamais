@@ -24,3 +24,17 @@ Os dados são guardados somente no navegador deste computador. Use regularmente 
 ## Limites desta versão local
 
 Esta versão é adequada para operar numa máquina. Para uso simultâneo por vários caixas, facturação certificada, contas de utilizador e sincronização entre computadores, será necessário ligar o sistema a uma base de dados e serviço online.
+
+## Etapa 27 — Reconciliação bancária
+
+Na área **Caixa & turnos / Tesouraria**, clique em **Conferir banco**. Cole o conteúdo CSV do extracto e clique em **Analisar extrato**. O formato recomendado é:
+
+```csv
+data;descricao;debito;credito
+2026-11-28;Pagamento fornecedor;15000;0
+2026-11-29;Recebimento TPA;0;25000
+```
+
+Também é aceite `data;descricao;valor;tipo`, com `tipo` igual a `debit`/`debito` ou `credit`/`credito`. Datas podem estar em `AAAA-MM-DD` ou `DD/MM/AAAA`. Confira as sugestões e só depois guarde. A ferramenta não altera o diário, os saldos ou o lucro; não cria despesas/receitas e não confirma automaticamente uma correspondência.
+
+**Importante:** faça uma cópia de segurança antes de substituir os ficheiros publicados. Não é necessária migração SQL nesta etapa. Os registos usam o armazenamento/sincronização de dados já existente.

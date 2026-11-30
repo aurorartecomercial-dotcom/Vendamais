@@ -399,3 +399,12 @@ Todas as alterações relevantes deste projecto são documentadas neste ficheiro
 ## Etapa 26 — Gestão de activos e manutenção
 - Adicionado cadastro de património, controlo de estado, garantias e histórico de manutenção por local.
 - Custos de manutenção não geram movimentos financeiros automáticos.
+
+## Etapa 27 — Reconciliação bancária por extrato CSV
+
+- Acrescentada importação de extractos bancários CSV com colunas `data;descricao;debito;credito` ou `data;descricao;valor;tipo`.
+- O sistema sugere correspondências com movimentos do diário financeiro pela igualdade do valor e proximidade da data (até 3 dias), sem reutilizar o mesmo lançamento.
+- Os movimentos importados e o resumo da conferência ficam guardados por loja e sincronizados no estado online existente.
+- As correspondências ficam identificadas como sugestões, para revisão humana. A importação não cria receitas/despesas, não altera saldos e não marca automaticamente movimentos como definitivamente reconciliados.
+- Mantida a conferência simples de saldos já existente.
+- Sem migração SQL: os dados são guardados nas colecções do estado da aplicação.
