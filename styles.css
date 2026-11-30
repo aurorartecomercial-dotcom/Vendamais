@@ -375,3 +375,27 @@
 /* Etapa 26 — gestão de activos */
 #assetsView .table-panel{margin-top:18px}
 #assetsAlerts{margin-bottom:14px}
+
+
+/* Tesouraria: secções independentes, tabelas legíveis e espaçamento consistente. */
+#treasuryPanel{display:flex;flex-direction:column;gap:18px;min-width:0}
+#treasuryPanel .treasury-overview{min-width:0}
+#treasuryPanel .treasury-main-head{align-items:center;gap:16px;margin-bottom:16px}
+#treasuryPanel .treasury-main-head .inline-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+#treasuryPanel .treasury-metrics{margin:0;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+#treasuryPanel .treasury-data-section{padding:18px 20px 14px;min-width:0;overflow:hidden}
+#treasuryPanel .treasury-data-section .panel-head{padding:0 0 13px;margin:0;align-items:center}
+#treasuryPanel .treasury-data-section .panel-head h3{font-size:14px;letter-spacing:-.15px}
+#treasuryPanel .treasury-data-section .panel-head p{line-height:1.5;max-width:760px}
+#treasuryPanel .table-wrap{width:100%;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;border:1px solid var(--line);border-radius:9px;background:#fff}
+#treasuryPanel .table-wrap table{width:100%;min-width:760px;border-collapse:separate;border-spacing:0}
+#treasuryPanel .table-wrap th{background:#f7faf8;color:#687771;font-size:10px;font-weight:750;letter-spacing:.045em;text-transform:uppercase;padding:12px 13px;white-space:nowrap;border-bottom:1px solid var(--line)}
+#treasuryPanel .table-wrap td{padding:12px 13px;font-size:12px;line-height:1.45;border-bottom:1px solid #edf1ef;vertical-align:middle}
+#treasuryPanel .table-wrap tbody tr:last-child td{border-bottom:0}
+#treasuryPanel .table-wrap tbody tr:hover td{background:#fbfdfc}
+#treasuryPanel .table-wrap td.money,#treasuryPanel .table-wrap th.money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#treasuryPanel .table-wrap .empty-state{padding:23px 12px}
+#cashSessionHistoryTable{font-variant-numeric:tabular-nums}
+#cashSessionHistoryTable tr td{padding-top:12px;padding-bottom:12px}
+@media(max-width:900px){#treasuryPanel .treasury-main-head{align-items:flex-start;flex-direction:column}#treasuryPanel .treasury-main-head .inline-actions{justify-content:flex-start}#treasuryPanel .treasury-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){#treasuryPanel{gap:13px}#treasuryPanel .treasury-data-section{padding:14px 12px 11px}#treasuryPanel .treasury-metrics{grid-template-columns:1fr;gap:9px}#treasuryPanel .metric-card{min-height:90px}#treasuryPanel .treasury-main-head .inline-actions{width:100%}#treasuryPanel .treasury-main-head .inline-actions .btn{flex:1 1 145px}}
