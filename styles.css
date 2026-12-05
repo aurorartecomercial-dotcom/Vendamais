@@ -472,3 +472,108 @@ body{width:100%;max-width:100%;overflow-x:hidden}
   .top-actions .location-switcher{flex-basis:125px}
   .top-actions .btn{font-size:11px;padding:7px 8px}
 }
+
+/* ==========================================================
+   VendaMais ERP — identidade visual global e acessibilidade
+   Fundo calmo, superfícies nítidas, sombras consistentes,
+   melhor contraste e foco visível em todas as áreas.
+   ========================================================== */
+:root{
+  --ink:#182433;
+  --muted:#4b5968;
+  --line:#d6e0e8;
+  --paper:#ffffff;
+  --canvas:#edf2f6;
+  --surface:#ffffff;
+  --surface-muted:#f4f7fa;
+  --green:#126951;
+  --green-deep:#123e35;
+  --green-soft:#e6f4ee;
+  --gold:#e7a735;
+  --red:#b8202a;
+  --radius:14px;
+  --shadow:0 3px 8px rgba(24,36,51,.09),0 12px 28px rgba(24,36,51,.10);
+  --shadow-hover:0 5px 12px rgba(24,36,51,.12),0 18px 38px rgba(24,36,51,.14);
+  --focus-ring:0 0 0 3px rgba(184,32,42,.22);
+}
+html,body{background:var(--canvas);color:var(--ink)}
+body{font-size:15px;line-height:1.5}
+
+/* Superfícies e cartões em todos os módulos */
+.panel,.metric-card,.module-card,.table-panel,.treasury-data-card,
+.cash-approval-panel,.cash-my-requests-panel,.accounting-card,
+.dashboard-card,.chart-card,.report-card,.summary-card,
+.settings-card,.form-card,.list-card,.stat-card,.content-card,
+.modal-content,.modal-card,.account-login-panel,
+#treasuryPanel .treasury-data-card{
+  background:var(--surface,#fff);
+  border:1px solid var(--line,#d6e0e8);
+  box-shadow:var(--shadow);
+  border-radius:var(--radius,14px);
+}
+.panel,.metric-card,.module-card,.table-panel,.treasury-data-card,
+.cash-approval-panel,.cash-my-requests-panel,.accounting-card,
+.dashboard-card,.chart-card,.report-card,.summary-card,
+.settings-card,.form-card,.list-card,.stat-card,.content-card{
+  transition:box-shadow .18s ease,border-color .18s ease,transform .18s ease;
+}
+.panel:hover,.metric-card:hover,.module-card:hover,.table-panel:hover,
+.treasury-data-card:hover,.dashboard-card:hover,.chart-card:hover,
+.report-card:hover,.summary-card:hover,.settings-card:hover{
+  box-shadow:var(--shadow-hover);
+}
+
+/* Fundo das áreas de trabalho e painéis */
+.app-shell,.main,.view,.main-content,.content-area{background:var(--canvas)}
+.panel{color:var(--ink)}
+
+/* Texto: contraste mais forte sem depender apenas da cor */
+body,p,li,td,dd,.description,.helper-text{color:var(--ink)}
+small,.muted,.text-muted,.eyebrow,.hint,.subtitle,.panel-subtitle{color:var(--muted)}
+h1,h2,h3,h4,h5,h6,.panel-title,.metric-card .value{color:#182433}
+.metric-card .value{font-weight:800;font-variant-numeric:tabular-nums}
+label,th{color:#29394a;font-weight:700}
+
+/* Campos de formulário e tabelas */
+input,select,textarea{
+  color:#182433;
+  background:#fff;
+  border-color:#b9c7d3;
+}
+input::placeholder,textarea::placeholder{color:#596979;opacity:1}
+.table-wrap,.treasury-table-wrap{border-color:#cbd7e1}
+table th{background:#eaf0f5;color:#29394a}
+table td{color:#182433}
+table tbody tr:nth-child(even) td{background:#f7f9fb}
+
+/* Botões: manter as cores de marca, melhorar contorno e foco */
+button,.btn{font-weight:700}
+button:focus-visible,.btn:focus-visible,a:focus-visible,
+input:focus-visible,select:focus-visible,textarea:focus-visible{
+  outline:3px solid rgba(184,32,42,.55);
+  outline-offset:2px;
+  box-shadow:var(--focus-ring);
+}
+
+/* Navegação e separadores */
+.topbar{background:#fff;border-bottom:1px solid #d6e0e8;box-shadow:0 3px 12px rgba(24,36,51,.07)}
+.sidebar{box-shadow:5px 0 22px rgba(24,36,51,.16)}
+hr,.divider{border-color:#d6e0e8}
+
+/* Cartões com valores importantes */
+.metric-card,.treasury-data-card{padding:18px}
+.metric-card .label,.metric-card small,.metric-card .caption{color:#4b5968}
+
+/* Acessibilidade: movimento reduzido e ecrãs de toque */
+@media(hover:none){
+  .panel:hover,.metric-card:hover,.module-card:hover,.table-panel:hover,
+  .treasury-data-card:hover,.dashboard-card:hover,.chart-card:hover,
+  .report-card:hover,.summary-card:hover,.settings-card:hover{box-shadow:var(--shadow)}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
+@media(max-width:600px){
+  body{font-size:15px}
+  .panel,.metric-card,.module-card,.table-panel,.treasury-data-card{box-shadow:0 2px 6px rgba(24,36,51,.10),0 8px 20px rgba(24,36,51,.10)}
+}
