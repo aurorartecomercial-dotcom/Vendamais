@@ -399,3 +399,76 @@
 #treasuryPanel .treasury-table-wrap td[colspan]{text-align:center;color:var(--muted);padding:25px 12px}
 @media(max-width:900px){#treasuryPanel .treasury-section-head{flex-direction:column}#treasuryPanel .treasury-actions{justify-content:flex-start}#treasuryPanel .treasury-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:620px){#treasuryPanel{gap:13px}#treasuryPanel .treasury-data-card{padding:14px 12px 10px}#treasuryPanel .treasury-card-head{flex-direction:column;gap:8px}#treasuryPanel .treasury-metrics{grid-template-columns:1fr 1fr;gap:9px}#treasuryPanel .treasury-metrics .metric-card:last-child{grid-column:span 2}#treasuryPanel .treasury-actions .btn{flex:1 1 calc(50% - 8px);min-width:0}}
+
+
+/* ==========================================================
+   VendaMais ERP — correcção responsiva global (telemóvel/tablet)
+   Mantém o layout de computador e reorganiza os elementos em ecrãs menores.
+   ========================================================== */
+html{width:100%;max-width:100%;overflow-x:hidden}
+body{width:100%;max-width:100%;overflow-x:hidden}
+.app-shell,.main,.view,.panel,.metric-card{min-width:0;max-width:100%}
+.view>*{min-width:0}
+.table-wrap,.treasury-table-wrap{max-width:100%;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+
+@media(max-width:900px){
+  .sidebar{transform:translateX(-100%);transition:transform .22s ease;box-shadow:12px 0 35px rgba(0,0,0,.14)}
+  .sidebar.open{transform:translateX(0)}
+  .main{margin-left:0;width:100%;max-width:100%}
+  .mobile-menu{display:grid;flex:0 0 38px}
+  .topbar{height:auto;min-height:68px;padding:12px 18px;gap:12px}
+  .topbar>div:nth-child(2){flex:1;min-width:0}
+  .topbar h1{max-width:100%;overflow-wrap:anywhere;line-height:1.2}
+  .top-actions{min-width:0;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+  .view{padding-left:clamp(14px,3vw,26px);padding-right:clamp(14px,3vw,26px)}
+  .dashboard-grid,.accounting-report-grid{grid-template-columns:minmax(0,1fr)}
+  .pos-layout{grid-template-columns:minmax(0,1fr);height:auto;min-height:0}
+  .module-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+@media(max-width:600px){
+  .topbar{display:grid;grid-template-columns:38px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;padding:10px 12px;gap:8px 10px}
+  .topbar>.mobile-menu{grid-column:1;grid-row:1;align-self:center}
+  .topbar>div:nth-child(2){grid-column:2;grid-row:1;min-width:0}
+  .topbar .eyebrow{font-size:10px;line-height:1.2;margin:0 0 3px}
+  .topbar h1{font-size:16px;line-height:1.2;margin:0;white-space:normal;overflow-wrap:anywhere}
+  .top-actions{grid-column:1/-1;grid-row:2;width:100%;justify-content:flex-start;align-items:center;gap:7px}
+  .top-actions .location-switcher{flex:1 1 145px;min-width:0;max-width:100%}
+  .top-actions .location-switcher select{max-width:100%;min-width:0}
+  .top-actions .cloud-status{flex:0 0 auto}
+  .top-actions .btn{min-height:36px;padding:8px 10px;font-size:12px}
+  .top-actions .icon-btn{display:none}
+  .top-actions .avatar{flex:0 0 34px}
+  .view{padding:18px 12px 30px}
+  .welcome-row,.section-head{gap:10px}
+  .welcome-row h2,.section-head h2{font-size:20px;line-height:1.25;overflow-wrap:anywhere}
+  .welcome-row p,.section-head p{font-size:13px;line-height:1.45}
+  .metric-grid,#metrics,#dashboardView .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  .metric-card{padding:12px;min-height:98px}
+  .metric-card .value,#dashboardView .metric-card .value{font-size:clamp(16px,4.5vw,19px);overflow-wrap:anywhere}
+  .panel{min-width:0}
+  .panel-head,.treasury-section-head{flex-wrap:wrap}
+  .module-grid{grid-template-columns:minmax(0,1fr)}
+  .module-card{grid-template-columns:48px minmax(0,1fr);padding:13px;gap:10px}
+  .module-card-icon{width:48px;height:48px}
+  .toolbar,.pos-tools,.inline-actions{width:100%;min-width:0}
+  .toolbar>* ,.pos-tools>*{min-width:0;max-width:100%}
+  .form-grid,.modal-form,.accounting-report-grid{grid-template-columns:minmax(0,1fr)}
+  .table-wrap{width:100%;overflow-x:auto;border-radius:8px}
+  .table-wrap table{min-width:600px}
+  #treasuryPanel .treasury-table-wrap table{min-width:700px}
+  .table-wrap:focus-within{outline:2px solid #b9d9cb;outline-offset:2px}
+  .cash-approval-panel,.cash-my-requests-panel{padding:13px 11px}
+  .accounting-tabs{max-width:100%}
+  .summary-row,.accounting-statement-row{gap:8px;flex-wrap:wrap}
+  .summary-row strong,.accounting-statement-row b{overflow-wrap:anywhere}
+  .purchase-line{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .toast{left:12px;right:12px;bottom:14px;text-align:center}
+}
+
+@media(max-width:360px){
+  .view{padding-left:10px;padding-right:10px}
+  .metric-grid,#metrics,#dashboardView .metric-grid{grid-template-columns:minmax(0,1fr)}
+  .top-actions .location-switcher{flex-basis:125px}
+  .top-actions .btn{font-size:11px;padding:7px 8px}
+}
