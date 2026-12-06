@@ -2374,7 +2374,7 @@ function updateCloudUi(status = window.VendaMaisCloud?.status?.()) {
   if (!status) return;
   const indicator = $('#cloudStatus'); const text = $('#cloudStatusText'); const hint = $('#cloudSettingsHint');
   if (indicator) { indicator.className = `cloud-status ${status.kind}`; indicator.title = status.message; }
-  if (text) text.textContent = status.kind === 'online' ? 'Online' : status.kind === 'syncing' ? 'A sincronizar' : status.kind === 'pending' ? 'Vendas pendentes' : status.kind === 'error' ? 'Falha de sincronização' : status.kind === 'configured' ? 'Ligar base online' : 'Só neste dispositivo';
+  if (text) text.textContent = status.kind === 'online' ? 'Online' : status.kind === 'syncing' ? 'A sincronizar' : status.kind === 'pending' ? 'Operações pendentes' : status.kind === 'error' ? 'Falha de sincronização' : status.kind === 'configured' ? 'Ligar base online' : 'Só neste dispositivo';
   if (hint) hint.textContent = status.kind === 'online' ? 'A empresa está ligada: as vendas entram no livro central e os relatórios são partilhados pelas lojas.' : status.kind === 'pending' ? `${status.message}. Não apague os dados deste navegador até a nuvem indicar Online.` : status.kind === 'syncing' ? 'A actualizar os dados partilhados…' : status.kind === 'error' ? `${status.message} Os dados locais foram mantidos; reveja a ligação antes de continuar a vender.` : 'Ligue uma base de dados segura para que todas as lojas trabalhem sobre os mesmos dados.';
 }
 function cloudUserForProfile(profile, authUser) {
@@ -2503,7 +2503,7 @@ function cloudModal() {
 }
 
 window.VendaMaisCloud?.setHooks({ getData: () => data, replaceData: replaceDataFromCloud, mergeSale: mergeCloudSale, onDiscountRequest: handleDiscountRequestUpdate, onStatus: updateCloudUi });
-window.addEventListener('online', () => { window.VendaMaisCloud?.flushPendingSales?.(); notify('Ligação restaurada. A sincronização foi retomada.'); });
+window.addEventListener('online', async () => { try { const cloud = window.VendaMaisCloud; if (cloud?.flushPendingState) await cloud.flushPendingState(); await cloud?.flushPendingSales?.(); notify('Ligação restaurada. A sincronização foi retomada.'); } catch { notify('Ligação restaurada, mas algumas operações continuam pendentes. Verifique o estado da sincronização.'); } });
 window.addEventListener('offline', () => { if (window.VendaMaisCloud?.connected?.()) notify('Sem internet. As próximas vendas ficam pendentes neste equipamento até a ligação voltar.'); });
 
 document.addEventListener('click', event => {

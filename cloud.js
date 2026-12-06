@@ -6,14 +6,18 @@ window.VendaMaisCloud = (() => {
   const CONFIG_KEY = 'vendamais_cloud_config_v1';
   const PENDING_SALES_KEY = 'vendamais_pending_sales_v1';
   const PENDING_SALE_UPDATES_KEY = 'vendamais_pending_sale_updates_v1';
+  const PENDING_STATE_KEY = 'vendamais_pending_state_changes_v1';
   let config = readConfig();
   let client = null;
   let companyId = '';
+  let authUserId = '';
   let revision = null;
   let channel = null;
   let saveTimer = null;
   let saving = false;
+  let saveAgain = false;
   let flushing = false;
+  let flushingState = false;
   let hooks = {};
   let currentStatus = { kind: config ? 'configured' : 'offline', message: config ? 'Base online configurada — inicie sessão.' : 'Só neste dispositivo' };
 
@@ -35,15 +39,37 @@ window.VendaMaisCloud = (() => {
   }
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
   function pendingSales() { try { const value = JSON.parse(localStorage.getItem(PENDING_SALES_KEY)); return Array.isArray(value) ? value : []; } catch { return []; } }
-  function savePendingSales(sales) { localStorage.setItem(PENDING_SALES_KEY, JSON.stringify(sales)); hooks.onPending?.(sales.length); }
+  function savePendingSales(sales) { localStorage.setItem(PENDING_SALES_KEY, JSON.stringify(sales)); hooks.onPending?.(pendingCount()); }
   function pendingSaleUpdates() { try { const value = JSON.parse(localStorage.getItem(PENDING_SALE_UPDATES_KEY)); return Array.isArray(value) ? value : []; } catch { return []; } }
-  function savePendingSaleUpdates(sales) { localStorage.setItem(PENDING_SALE_UPDATES_KEY, JSON.stringify(sales)); }
+  function savePendingSaleUpdates(sales) { localStorage.setItem(PENDING_SALE_UPDATES_KEY, JSON.stringify(sales)); hooks.onPending?.(pendingCount()); }
+  function pendingStateChanges() { try { const value = JSON.parse(localStorage.getItem(PENDING_STATE_KEY)); return Array.isArray(value) ? value : []; } catch { return []; } }
+  function savePendingStateChanges(items) { localStorage.setItem(PENDING_STATE_KEY, JSON.stringify(items)); hooks.onPending?.(pendingCount()); }
+  function pendingCount() { return pendingSales().length + pendingSaleUpdates().length + pendingStateChanges().length; }
+  function currentQueueOwner() { return { companyId, userId: authUserId }; }
+  function ownsQueueItem(item) { return Boolean(item && item.companyId === companyId && item.userId === authUserId); }
+  function rebaseNewerQueuedState(savedRecord, nextRevision) {
+    const items = pendingStateChanges();
+    let changed = false;
+    const next = items.map(item => {
+      if (item.companyId === savedRecord.companyId && item.userId === savedRecord.userId && item.id !== savedRecord.id && item.baseRevision === savedRecord.baseRevision) { changed = true; return { ...item, baseRevision: Number(nextRevision) }; }
+      return item;
+    });
+    if (changed) savePendingStateChanges(next);
+  }
+  function queueState(data) {
+    if (!connected() || !authUserId || !data) return null;
+    const items = pendingStateChanges();
+    const existing = items.find(item => ownsQueueItem(item));
+    const record = { id: `state_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`, ...currentQueueOwner(), baseRevision: existing?.baseRevision ?? revision, queuedAt: existing?.queuedAt || new Date().toISOString(), updatedAt: new Date().toISOString(), state: serialisableState(data) };
+    const next = items.filter(item => !ownsQueueItem(item)); next.push(record);
+    try { savePendingStateChanges(next); return record; } catch (error) { emitStatus('error', `Não foi possível guardar a fila de sincronização neste dispositivo: ${getErrorMessage(error)}`); return null; }
+  }
   function queueSale(sale) {
     const queued = pendingSales();
-    if (!queued.some(item => item.id === sale.id)) queued.push({ ...clone(sale), syncStatus: 'Pendente de sincronização', queuedAt: new Date().toISOString() });
+    if (!queued.some(item => item.id === sale.id && item.companyId === companyId && item.userId === authUserId)) queued.push({ ...clone(sale), companyId, userId: authUserId, syncStatus: 'Pendente de sincronização', queuedAt: new Date().toISOString() });
     savePendingSales(queued);
     emitStatus('pending', `${queued.length} venda${queued.length === 1 ? '' : 's'} pendente${queued.length === 1 ? '' : 's'} de sincronização`);
-    return queued.find(item => item.id === sale.id) || sale;
+    return queued.find(item => item.id === sale.id && item.companyId === companyId && item.userId === authUserId) || sale;
   }
   function serialisableState(data) {
     const state = clone(data);
@@ -124,6 +150,7 @@ window.VendaMaisCloud = (() => {
       const invitedProfile = await claimInvitation();
       if (invitedProfile?.company_id) {
         companyId = invitedProfile.company_id;
+        authUserId = session.user.id;
         await refresh(invitedProfile, session.user);
         return { connected: true, profile: invitedProfile, session, invitationAccepted: true };
       }
@@ -132,6 +159,7 @@ window.VendaMaisCloud = (() => {
     }
     if (!profile.active) throw new Error('A sua conta foi desactivada pelo administrador.');
     companyId = profile.company_id;
+    authUserId = session.user.id;
     await refresh(profile, session.user);
     return { connected: true, profile, session };
   }
@@ -163,6 +191,7 @@ window.VendaMaisCloud = (() => {
     const profile = Array.isArray(result) ? result[0] : result;
     if (!profile?.company_id) throw new Error('A base de dados não devolveu a empresa criada.');
     companyId = profile.company_id;
+    authUserId = session.user.id;
     await refresh(profile, session.user);
     return { connected: true, profile };
   }
@@ -179,13 +208,22 @@ window.VendaMaisCloud = (() => {
   async function refresh(profile, authUser) {
     emitStatus('syncing', 'A actualizar os dados da empresa…');
     const [snapshot, sales] = await Promise.all([fetchSnapshot(), fetchSales()]);
-    revision = Number(snapshot.revision);
     const remote = snapshot.state || {};
     remote.sales = sales;
-    hooks.replaceData?.(remote, profile, authUser);
+    const localPending = pendingStateChanges().find(item => ownsQueueItem(item));
+    if (localPending) {
+      // Não substituir o estado local enquanto houver alterações ainda não confirmadas.
+      // A revisão de origem fica na fila para que conflitos sejam detectados pelo servidor.
+      revision = Number(snapshot.revision);
+      emitStatus('pending', 'Existem alterações locais por sincronizar. Os dados locais foram preservados.');
+    } else {
+      revision = Number(snapshot.revision);
+      hooks.replaceData?.(remote, profile, authUser);
+      if (pendingCount()) emitStatus('pending', 'Há operações pendentes de outra conta ou sessão neste navegador. Foram preservadas e não serão enviadas nesta sessão.');
+      else emitStatus('online', 'Dados online sincronizados');
+    }
     subscribe();
-    emitStatus(pendingSales().length ? 'pending' : 'online', pendingSales().length ? `${pendingSales().length} venda(s) pendente(s) de sincronização` : 'Dados online sincronizados');
-    if (!flushing) flushPendingSales().catch(error => emitStatus('pending', `Venda pendente: ${getErrorMessage(error)}`));
+    if (!flushingState) flushPendingState().then(ok => { if (ok && !flushing) return flushPendingSales(); }).catch(error => emitStatus('pending', `Sincronização pendente: ${getErrorMessage(error)}`));
     return remote;
   }
   function subscribe() {
@@ -202,32 +240,66 @@ window.VendaMaisCloud = (() => {
       .subscribe();
   }
   async function saveNow() {
-    if (!connected() || saving) return false;
-    if (navigator.onLine === false) { emitStatus('pending', 'Sem internet: alterações aguardam sincronização'); return false; }
+    if (!connected()) return false;
     const source = hooks.getData?.();
     if (!source) return false;
+    const queuedRecord = queueState(source);
+    if (!queuedRecord) return false;
+    if (navigator.onLine === false) { emitStatus('pending', 'Sem internet: alterações do sistema guardadas para sincronização'); return false; }
+    if (saving || flushingState) { saveAgain = true; return false; }
     saving = true;
-    emitStatus('syncing', 'A guardar alterações online…');
+    emitStatus('syncing', 'A guardar alterações do sistema online…');
     try {
-      const { data: result, error } = await client.rpc('save_vendamais_state', { p_state: serialisableState(source), p_expected_revision: revision });
+      const { data: result, error } = await client.rpc('save_vendamais_state', { p_state: queuedRecord.state, p_expected_revision: queuedRecord.baseRevision });
       if (error) throw error;
       const nextRevision = Array.isArray(result) ? result[0]?.revision : result?.revision;
       if (nextRevision === undefined || nextRevision === null) {
-        await refresh();
-        throw new Error('Os dados foram alterados por outra loja. A página foi actualizada com a versão mais recente.');
+        emitStatus('error', 'Conflito de sincronização: outra loja alterou os dados. As alterações deste dispositivo foram preservadas para revisão; não foram sobrescritas.');
+        return false;
       }
       revision = Number(nextRevision);
-      emitStatus('online', 'Dados online sincronizados');
+      rebaseNewerQueuedState(queuedRecord, revision);
+      const remaining = pendingStateChanges().filter(item => item.id !== queuedRecord.id);
+      savePendingStateChanges(remaining);
+      emitStatus(pendingCount() ? 'pending' : 'online', pendingCount() ? `${pendingCount()} operação(ões) aguardam sincronização` : 'Dados online sincronizados');
       return true;
     } catch (error) {
-      emitStatus('error', getErrorMessage(error));
+      emitStatus('pending', `Alterações guardadas neste dispositivo; sincronização pendente: ${getErrorMessage(error)}`);
       return false;
-    } finally { saving = false; }
+    } finally {
+      saving = false;
+      if (saveAgain) { saveAgain = false; if (navigator.onLine !== false) setTimeout(() => flushPendingState(), 0); }
+    }
   }
-  function scheduleSave() {
+  function scheduleSave(data) {
     if (!connected()) return;
+    const queued = queueState(data || hooks.getData?.());
+    if (!queued) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => saveNow(), 700);
+  }
+  async function flushPendingState() {
+    if (!connected() || navigator.onLine === false || flushingState || saving) return false;
+    const queued = pendingStateChanges().find(item => ownsQueueItem(item));
+    if (!queued) return true;
+    flushingState = true;
+    try {
+      const { data: result, error } = await client.rpc('save_vendamais_state', { p_state: queued.state, p_expected_revision: queued.baseRevision });
+      if (error) throw error;
+      const nextRevision = Array.isArray(result) ? result[0]?.revision : result?.revision;
+      if (nextRevision === undefined || nextRevision === null) {
+        emitStatus('error', 'Conflito de sincronização: outra loja alterou os dados. A cópia local pendente foi preservada; entre em contacto com a gestão antes de substituir dados.');
+        return false;
+      }
+      revision = Number(nextRevision);
+      rebaseNewerQueuedState(queued, revision);
+      savePendingStateChanges(pendingStateChanges().filter(item => item.id !== queued.id));
+      emitStatus(pendingCount() ? 'pending' : 'online', pendingCount() ? `${pendingCount()} operação(ões) aguardam sincronização` : 'Dados online sincronizados');
+      return true;
+    } catch (error) {
+      emitStatus('pending', `Sincronização geral pendente: ${getErrorMessage(error)}`);
+      return false;
+    } finally { flushingState = false; if (saveAgain) { saveAgain = false; if (navigator.onLine !== false) setTimeout(() => flushPendingState(), 0); } }
   }
   async function sendSale(sale) {
     const { data, error } = await client.rpc('record_vendamais_sale', { p_sale: clone(sale), p_expected_revision: revision });
@@ -250,9 +322,9 @@ window.VendaMaisCloud = (() => {
   async function flushPendingSaleUpdates() {
     if (!connected() || navigator.onLine === false) return false;
     const queued = pendingSaleUpdates();
-    const mine = queued.filter(item => item.companyId === companyId);
-    if (!mine.length) return true;
-    const remaining = queued.filter(item => item.companyId !== companyId);
+    const mine = queued.filter(item => item.companyId === companyId && item.userId === authUserId);
+    if (!mine.length) { if (queued.length) emitStatus('pending', 'Há actualizações de vendas antigas ou de outra sessão. Foram preservadas e não serão enviadas automaticamente.'); return queued.length === 0; }
+    const remaining = queued.filter(item => item.companyId !== companyId || (item.userId && item.userId !== authUserId));
     for (let index = 0; index < mine.length; index += 1) {
       const sale = mine[index].sale;
       try {
@@ -265,19 +337,26 @@ window.VendaMaisCloud = (() => {
   }
   async function flushPendingSales() {
     if (!connected() || navigator.onLine === false || flushing) return false;
+    if (pendingStateChanges().some(item => ownsQueueItem(item))) { const synced = await flushPendingState(); if (!synced) return false; }
     const queued = pendingSales();
-    if (!queued.length) return flushPendingSaleUpdates();
+    const mine = queued.filter(item => ownsQueueItem(item));
+    const foreignOrLegacy = queued.filter(item => !ownsQueueItem(item));
+    if (!mine.length) {
+      const updatesSynced = await flushPendingSaleUpdates();
+      if (foreignOrLegacy.length) emitStatus('pending', 'Há vendas pendentes antigas ou de outra conta. Foram preservadas e não serão enviadas nesta sessão.');
+      return updatesSynced && foreignOrLegacy.length === 0;
+    }
     flushing = true;
-    const remaining = [];
+    const remaining = [...foreignOrLegacy];
     try {
-      for (let index = 0; index < queued.length; index += 1) {
-        const pending = queued[index];
+      for (let index = 0; index < mine.length; index += 1) {
+        const pending = mine[index];
         try { await sendSale({ ...pending, syncStatus: 'Sincronizada' }); }
-        catch (error) { remaining.push(...queued.slice(index)); break; }
+        catch (error) { remaining.push(...mine.slice(index)); break; }
       }
       savePendingSales(remaining);
-      if (!remaining.length) { await refresh(); await flushPendingSaleUpdates(); }
-      emitStatus(remaining.length ? 'pending' : 'online', remaining.length ? `${remaining.length} venda(s) pendente(s) de sincronização` : 'Dados online sincronizados');
+      if (!remaining.length) { await flushPendingSaleUpdates(); }
+      emitStatus(pendingCount() ? 'pending' : 'online', pendingCount() ? `${pendingCount()} operação(ões) aguardam sincronização` : 'Dados online sincronizados');
       return remaining.length === 0;
     } finally { flushing = false; }
   }
@@ -334,19 +413,19 @@ window.VendaMaisCloud = (() => {
   async function updateSale(sale) {
     if (!connected()) return { ok: true, localOnly: true };
     if (navigator.onLine === false) {
-      const queued = pendingSaleUpdates().filter(item => item.companyId !== companyId || item.sale?.id !== sale.id);
-      queued.push({ companyId, sale: clone(sale) }); savePendingSaleUpdates(queued);
+      const queued = pendingSaleUpdates().filter(item => item.companyId !== companyId || item.sale?.id !== sale.id || (item.userId && item.userId !== authUserId));
+      queued.push({ companyId, userId: authUserId, sale: clone(sale) }); savePendingSaleUpdates(queued);
       emitStatus('pending', 'Actualização financeira guardada para sincronização.');
       return { ok: true, queued: true };
     }
     try {
       const { error } = await client.from('sales_ledger').update({ sale_data: clone(sale), status: sale.status || 'Concluída', total: Number(sale.total || 0) }).eq('company_id', companyId).eq('sale_id', sale.id);
       if (error) throw error;
-      savePendingSaleUpdates(pendingSaleUpdates().filter(item => item.companyId !== companyId || item.sale?.id !== sale.id));
+      savePendingSaleUpdates(pendingSaleUpdates().filter(item => item.companyId !== companyId || item.sale?.id !== sale.id || (item.userId && item.userId !== authUserId)));
       return { ok: true, queued: false };
     } catch (error) {
-      const queued = pendingSaleUpdates().filter(item => item.companyId !== companyId || item.sale?.id !== sale.id);
-      queued.push({ companyId, sale: clone(sale) }); savePendingSaleUpdates(queued);
+      const queued = pendingSaleUpdates().filter(item => item.companyId !== companyId || item.sale?.id !== sale.id || (item.userId && item.userId !== authUserId));
+      queued.push({ companyId, userId: authUserId, sale: clone(sale) }); savePendingSaleUpdates(queued);
       emitStatus('pending', `Actualização financeira guardada para sincronização: ${getErrorMessage(error)}`);
       return { ok: true, queued: true };
     }
@@ -446,7 +525,7 @@ window.VendaMaisCloud = (() => {
   async function signOut() {
     if (client) await client.auth.signOut();
     if (channel && client) client.removeChannel(channel);
-    channel = null; companyId = ''; revision = null;
+    channel = null; companyId = ''; authUserId = ''; revision = null;
     emitStatus(config ? 'configured' : 'offline', config ? 'Base online configurada — inicie sessão.' : 'Só neste dispositivo');
   }
   function clearConfig() {
@@ -456,8 +535,8 @@ window.VendaMaisCloud = (() => {
   }
   return {
     setHooks(nextHooks) { hooks = { ...hooks, ...nextHooks }; hooks.onStatus?.(currentStatus); },
-    configure, prepare, signIn, bootstrap, signOut, clearConfig, scheduleSave, saveNow, recordSale, updateSale, createFiscalRecord, flushPendingSales,
+    configure, prepare, signIn, bootstrap, signOut, clearConfig, scheduleSave, saveNow, recordSale, updateSale, createFiscalRecord, flushPendingSales, flushPendingState,
     resetPassword, clearBusinessData, resetFinancialDiary, requestAccess, inviteStaff, invitations, accessRequests, reviewAccess, requestDiscount, discountRequests, reviewDiscountRequest, auditEvents, backups,
-    configured, connected, pendingCount: () => pendingSales().length, status: () => currentStatus, config: () => config
+    configured, connected, pendingCount, status: () => currentStatus, config: () => config
   };
 })();
