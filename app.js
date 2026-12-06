@@ -284,7 +284,7 @@ let sessionLocked = true;
 let pinChangeRequired = false;
 function saveData(options = {}) {
   data.meta = { ...data.meta, schemaVersion: STORAGE_VERSION, lastUpdated: new Date().toISOString() };
-  try { localStorage.setItem(STORE, JSON.stringify(data)); if (!options.skipCloudSync) window.VendaMaisCloud?.scheduleSave(data); return true; }
+  try { localStorage.setItem(STORE, JSON.stringify(data)); scheduleAutomaticBackup(); if (!options.skipCloudSync) window.VendaMaisCloud?.scheduleSave(data); return true; }
   catch { notify('Não foi possível guardar os dados neste navegador.'); return false; }
 }
 function notify(message) { const toast = $('#toast'); toast.textContent = message; toast.classList.add('show'); clearTimeout(notify.timer); notify.timer = setTimeout(() => toast.classList.remove('show'), 2800); }
@@ -2162,6 +2162,70 @@ function backupPayload(source = data) {
   copy.backupInfo = { format: 'VendaMais Backup', version: 1, createdAt: new Date().toISOString(), pinPolicy: 'PINs não incluídos; cada utilizador deverá definir um novo PIN.' };
   return copy;
 }
+const AUTO_BACKUP_DB = 'vendamais_auto_backups_v1';
+const AUTO_BACKUP_STORE = 'daily_snapshots';
+const AUTO_BACKUP_RETENTION_DAYS = 7;
+let autoBackupPromise = null;
+function openAutoBackupDb() {
+  if (!('indexedDB' in window)) return Promise.reject(new Error('Este navegador não suporta cópias automáticas locais.'));
+  if (autoBackupPromise) return autoBackupPromise;
+  autoBackupPromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open(AUTO_BACKUP_DB, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(AUTO_BACKUP_STORE)) db.createObjectStore(AUTO_BACKUP_STORE, { keyPath: 'day' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => { autoBackupPromise = null; reject(request.error || new Error('Não foi possível abrir o arquivo de cópias.')); };
+  });
+  return autoBackupPromise;
+}
+function autoBackupTransaction(mode, operation) {
+  return openAutoBackupDb().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(AUTO_BACKUP_STORE, mode);
+    const store = tx.objectStore(AUTO_BACKUP_STORE);
+    let result;
+    try { result = operation(store); } catch (error) { reject(error); return; }
+    tx.oncomplete = () => resolve(result?.result ?? result);
+    tx.onerror = () => reject(tx.error || new Error('Falha ao aceder às cópias automáticas.'));
+    tx.onabort = () => reject(tx.error || new Error('Operação de cópia cancelada.'));
+  }));
+}
+async function scheduleAutomaticBackup() {
+  if (scheduleAutomaticBackup.running) return;
+  scheduleAutomaticBackup.running = true;
+  try {
+    const day = dateISO();
+    const existing = await autoBackupTransaction('readonly', store => store.get(day));
+    if (existing) return;
+    const payload = backupPayload(data);
+    const record = { day, createdAt: new Date().toISOString(), company: String(data.settings?.company || 'Empresa'), productCount: (data.products || []).length, saleCount: (data.sales || []).length, payload };
+    await autoBackupTransaction('readwrite', store => store.put(record));
+    const all = await autoBackupTransaction('readonly', store => store.getAll());
+    const keep = new Set((all || []).sort((a, b) => b.day.localeCompare(a.day)).slice(0, AUTO_BACKUP_RETENTION_DAYS).map(item => item.day));
+    for (const item of all || []) if (!keep.has(item.day)) await autoBackupTransaction('readwrite', store => store.delete(item.day));
+  } catch (error) {
+    console.warn('VendaMais: cópia automática local não concluída.', error);
+  } finally { scheduleAutomaticBackup.running = false; }
+}
+async function automaticBackupModal() {
+  if (!isAdministrator()) return notify('Apenas administradores podem consultar cópias de segurança.');
+  try {
+    const rows = await autoBackupTransaction('readonly', store => store.getAll()) || [];
+    rows.sort((a, b) => b.day.localeCompare(a.day));
+    const list = rows.length ? rows.map(item => `<div class="audit-row"><div><b>${escapeHtml(item.day)} · ${escapeHtml(item.company || 'Empresa')}</b><span>${Number(item.productCount || 0)} produtos · ${Number(item.saleCount || 0)} vendas</span></div><button class="btn secondary" type="button" data-download-auto-backup="${escapeHtml(item.day)}">Descarregar</button></div>`).join('') : '<div class="empty-state">Ainda não existe uma cópia automática. Será criada depois de uma gravação bem-sucedida.</div>';
+    openModal(`${modalHeader('Cópias automáticas neste dispositivo', 'O VendaMais guarda uma cópia por dia, até ao limite de 7 dias.')}<div class="audit-list">${list}</div><p class="modal-note">Estas cópias ficam neste navegador. Não substituem uma cópia exportada para outro dispositivo ou armazenamento externo. O navegador tem de estar aberto para criar a cópia diária.</p><div class="modal-footer"><button class="btn primary" type="button" data-close-modal>Fechar</button></div>`);
+  } catch (error) { notify(error.message || 'Não foi possível consultar as cópias automáticas.'); }
+}
+async function downloadAutomaticBackup(day) {
+  try {
+    const record = await autoBackupTransaction('readonly', store => store.get(day));
+    if (!record?.payload) return notify('Esta cópia já não está disponível.');
+    download(`vendamais-copia-automatica-${day}.json`, new Blob([JSON.stringify(record.payload, null, 2)], { type: 'application/json' }));
+    notify(`Cópia de ${day} preparada para descarregar.`);
+  } catch (error) { notify(error.message || 'Não foi possível descarregar a cópia.'); }
+}
+
 function backup() {
   if (!isAdministrator()) return notify('Apenas administradores podem guardar cópias completas.');
   const payload = backupPayload();
@@ -2655,6 +2719,8 @@ document.addEventListener('click', event => {
   if (event.target.closest('#exportSaftAccountingCsv')) return exportSaftAccounting('csv');
   if (event.target.closest('#savePgcaMapping')) return savePgcaMapping();
   if (event.target.closest('#backupData')) return backup();
+  if (event.target.closest('#automaticBackups')) return automaticBackupModal();
+  const autoBackupDownload = event.target.closest('[data-download-auto-backup]'); if (autoBackupDownload) return downloadAutomaticBackup(autoBackupDownload.dataset.downloadAutoBackup);
   if (event.target.closest('#clearBusinessData')) return clearBusinessDataModal();
   if (event.target.closest('#resetDemo')) { if (!isAdministrator()) return notify('Apenas administradores podem repor dados de demonstração.'); if (confirm('Isto substitui todos os dados actuais pelos dados de demonstração. Continuar?')) { data = demoData(); currentUser = getSessionUser(); cart = []; sessionLocked = true; saveData(); $('#companyName').textContent = data.settings.company; renderAccountButton(); applyRoleInterface(); renderAll(); notify('Dados de demonstração repostos.'); accountModal(); } return; }
 });
