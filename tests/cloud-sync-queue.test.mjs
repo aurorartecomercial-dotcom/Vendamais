@@ -15,7 +15,7 @@ function createStorage() {
   };
 }
 
-function createEnvironment({ companyId = 'company-A', userId = 'user-A', conflict = false, storage = createStorage() } = {}) {
+function createEnvironment({ companyId = 'company-A', userId = 'user-A', conflict = false, rpcError = null, storage = createStorage() } = {}) {
   const calls = [];
   const session = { user: { id: userId } };
   const profile = { id: userId, company_id: companyId, full_name: 'Utilizador', role: 'admin', active: true };
@@ -44,7 +44,7 @@ function createEnvironment({ companyId = 'company-A', userId = 'user-A', conflic
     },
     rpc: async (name, args) => {
       calls.push({ name, args });
-      if (name === 'save_vendamais_state') return { data: { revision: conflict ? null : 2 }, error: null };
+      if (name === 'save_vendamais_state') return rpcError ? { data: null, error: rpcError } : { data: { revision: conflict ? null : 2 }, error: null };
       return { data: null, error: null };
     },
     channel() { return { on() { return this; }, subscribe() { return this; } }; },
@@ -154,4 +154,56 @@ test('não repete automaticamente uma gravação com conflito já identificado',
   assert.equal(result, false);
   assert.equal(after, before);
   assert.equal(env.cloud.status().kind, 'conflict');
+});
+
+
+test('expõe diagnóstico das operações pendentes sem revelar os dados comerciais', async () => {
+  const env = createEnvironment({ rpcError: { message: 'Falha temporária de rede' } });
+  await connect(env);
+  env.setData({ settings: { company: 'Empresa A' }, users: [], products: [{ id: 'produto-secreto' }], sales: [] });
+  env.cloud.scheduleSave();
+  env.context.navigator.onLine = true;
+  await env.cloud.flushPendingState();
+  const operations = env.cloud.pendingOperations();
+  assert.equal(operations.length, 1);
+  assert.equal(operations[0].type, 'Dados gerais');
+  assert.equal(operations[0].attempts, 1);
+  assert.match(operations[0].lastError, /Falha temporária/);
+  assert.equal(JSON.stringify(operations).includes('produto-secreto'), false);
+});
+
+test('permite repetir manualmente uma operação pendente e remove-a após confirmação', async () => {
+  const env = createEnvironment();
+  await connect(env);
+  env.setData({ settings: { company: 'Empresa A' }, users: [], products: [], sales: [] });
+  env.cloud.scheduleSave();
+  env.context.navigator.onLine = true;
+  const result = await env.cloud.retryPendingOperations();
+  assert.equal(result.ok, true);
+  assert.equal(result.pending, 0);
+  assert.equal(env.cloud.pendingOperations().length, 0);
+});
+
+test('painel de monitorização apresenta ligação, dispositivo e última sincronização confirmada', async () => {
+  const env = createEnvironment();
+  await connect(env);
+  const first = env.cloud.syncOverview();
+  const second = env.cloud.syncOverview();
+  assert.equal(first.connected, true);
+  assert.equal(first.status, 'online');
+  assert.ok(first.lastSuccessfulSync);
+  assert.equal(first.deviceId, second.deviceId);
+  assert.ok(first.history.length > 0);
+  assert.equal(first.history[0].companyId, undefined);
+});
+
+test('painel apresenta apenas operações pendentes da empresa e utilizador activos', async () => {
+  const env = createEnvironment();
+  await connect(env);
+  env.cloud.scheduleSave({ settings: { company: 'Empresa A' }, users: [], products: [], sales: [] });
+  const overview = env.cloud.syncOverview();
+  assert.equal(overview.pending.length, 1);
+  assert.equal(overview.pending[0].type, 'Dados gerais');
+  assert.equal(overview.conflict, null);
+  assert.equal(JSON.stringify(overview).includes('products'), false);
 });

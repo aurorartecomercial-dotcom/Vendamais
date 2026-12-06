@@ -2172,36 +2172,66 @@ function backup() {
 }
 function validateBackupPayload(candidate) {
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) throw new Error('Formato inválido.');
-  if (!candidate.settings || typeof candidate.settings !== 'object' || !Array.isArray(candidate.products)) throw new Error('Dados principais em falta.');
-  if (!Array.isArray(candidate.users) || !candidate.users.some(user => user && user.role === 'Administrador' && user.active !== false)) throw new Error('A cópia não contém um administrador activo.');
-  for (const key of ['sales', 'purchases', 'customers', 'suppliers', 'movements']) {
-    if (candidate[key] !== undefined && !Array.isArray(candidate[key])) throw new Error(`A secção ${key} está danificada.`);
+  if (!candidate.settings || typeof candidate.settings !== 'object' || Array.isArray(candidate.settings)) throw new Error('Os dados da empresa estão em falta.');
+  const requiredCollections = ['products', 'users', 'locations', 'sales', 'purchases', 'customers', 'suppliers', 'movements'];
+  for (const key of requiredCollections) if (!Array.isArray(candidate[key])) throw new Error(`A secção obrigatória “${key}” está em falta ou danificada. Escolha uma cópia completa do VendaMais.`);
+  if (!candidate.users.some(user => user && user.role === 'Administrador' && user.active !== false)) throw new Error('A cópia não contém um administrador activo.');
+  if (candidate.backupInfo && (candidate.backupInfo.format !== 'VendaMais Backup' || Number(candidate.backupInfo.version) !== 1)) throw new Error('O formato ou a versão desta cópia não é reconhecido pelo VendaMais.');
+  if (Number(candidate.meta?.schemaVersion || 0) > STORAGE_VERSION) throw new Error('Esta cópia foi criada por uma versão mais recente do VendaMais. Actualize o sistema antes de restaurar.');
+  const identityCollections = ['products', 'users', 'locations', 'sales', 'purchases', 'customers', 'suppliers', 'movements', 'receipts', 'expenses', 'journalEntries'];
+  for (const key of identityCollections) {
+    if (!Array.isArray(candidate[key])) continue;
+    const ids = candidate[key].map(item => item?.id).filter(Boolean).map(String);
+    if (new Set(ids).size !== ids.length) throw new Error(`Foram encontrados identificadores repetidos na secção “${key}”. A cópia não será restaurada.`);
   }
+  const optionalCollections = ['employees', 'attendance', 'salaryPayments', 'assets', 'assetMaintenance', 'inventoryCounts', 'purchaseOrders', 'deliveries', 'contracts', 'receipts', 'supplierPayments', 'expensePayments', 'cashSessions', 'cashMovements', 'cashMovementRequests', 'treasuryMovements', 'treasuryReconciliations', 'treasuryStatementLines', 'returns', 'auditLog', 'transfers', 'expenses', 'journalEntries', 'restaurantTables', 'restaurantOrders'];
+  for (const key of optionalCollections) if (candidate[key] !== undefined && !Array.isArray(candidate[key])) throw new Error(`A secção ${key} está danificada.`);
+  if (candidate.treasuryOpeningBalances !== undefined && (candidate.treasuryOpeningBalances === null || typeof candidate.treasuryOpeningBalances !== 'object' || Array.isArray(candidate.treasuryOpeningBalances))) throw new Error('A secção dos saldos iniciais da tesouraria está danificada.');
   return true;
+}
+function assessBackupRestore(candidate, current = data) {
+  const warnings = [];
+  const labels = { products: 'produtos', sales: 'vendas', purchases: 'compras', customers: 'clientes', suppliers: 'fornecedores' };
+  for (const [key, label] of Object.entries(labels)) {
+    const oldCount = Array.isArray(current[key]) ? current[key].length : 0;
+    const newCount = Array.isArray(candidate[key]) ? candidate[key].length : 0;
+    if (oldCount > 0 && newCount === 0) warnings.push(`A cópia não contém ${label}, mas o sistema actual tem ${oldCount}.`);
+    else if (oldCount >= 10 && newCount < oldCount * 0.5) warnings.push(`A cópia tem menos de metade dos ${label} actuais (${newCount} contra ${oldCount}).`);
+  }
+  const currentCompany = String(current.settings?.company || '').trim();
+  const backupCompany = String(candidate.settings?.company || '').trim();
+  if (currentCompany && backupCompany && currentCompany.toLocaleLowerCase() !== backupCompany.toLocaleLowerCase()) warnings.push(`A empresa da cópia (“${backupCompany}”) é diferente da empresa actual (“${currentCompany}”).`);
+  return warnings;
 }
 function restore(file) {
   if (!isAdministrator()) return notify('Apenas administradores podem restaurar cópias.');
   if (!file) return;
   if (file.size > 25 * 1024 * 1024) { notify('O ficheiro excede o limite de 25 MB.'); return; }
+  if (file.size === 0) { notify('O ficheiro está vazio. Escolha uma cópia válida.'); return; }
   const reader = new FileReader();
   reader.onload = event => {
     try {
       const candidate = JSON.parse(event.target.result);
       validateBackupPayload(candidate);
       const productCount = candidate.products.length;
-      const saleCount = Array.isArray(candidate.sales) ? candidate.sales.length : 0;
+      const saleCount = candidate.sales.length;
       const company = String(candidate.settings.company || 'Empresa sem nome');
-      if (!confirm(`Vai substituir os dados actuais pela cópia da empresa “${company}” (${productCount} produtos e ${saleCount} vendas).
-
-Antes da substituição, o VendaMais vai descarregar uma cópia dos dados actuais. Confirma que pretende continuar?`)) return;
-      // Guarda uma cópia de segurança do estado actual antes de qualquer substituição.
+      const warnings = assessBackupRestore(candidate, data);
+      const warningText = warnings.length ? `\n\nATENÇÃO — foram encontrados estes riscos:\n• ${warnings.join('\n• ')}\n\nSó continue se tiver a certeza de que esta é a cópia correcta.` : '';
+      if (!confirm(`Vai substituir os dados actuais pela cópia da empresa “${company}” (${productCount} produtos e ${saleCount} vendas).${warningText}\n\nAntes da substituição, o VendaMais vai descarregar uma cópia dos dados actuais. Confirma que pretende continuar?`)) return;
+      if (warnings.length && !confirm('CONFIRMAÇÃO ADICIONAL: compreendeu os avisos? A restauração substitui os dados actuais e pode fazer desaparecer registos que não existam nesta cópia. Pretende mesmo continuar?')) return;
       const currentBackup = backupPayload(data);
       download(`vendamais-antes-restauro-${dateISO()}.json`, new Blob([JSON.stringify(currentBackup, null, 2)], { type: 'application/json' }));
+      const previousData = data;
       const restored = normaliseData(candidate);
       if (!restored.users.some(user => user.role === 'Administrador' && user.active)) throw new Error('A cópia não tem administrador activo.');
       data = restored;
-      audit('Cópia de segurança restaurada', `${company} · ${productCount} produtos · ${saleCount} vendas`, { entityType: 'security', severity: 'warning' });
-      saveData();
+      if (!saveData()) {
+        data = previousData;
+        try { localStorage.setItem(STORE, JSON.stringify(previousData)); } catch { /* armazenamento indisponível: manter a cópia anterior em memória */ }
+        renderAll();
+        throw new Error('Não foi possível guardar os dados restaurados neste navegador. Os dados anteriores foram mantidos na memória; liberte espaço e tente novamente.');
+      }
       currentUser = getSessionUser();
       if (!currentUser) { localStorage.removeItem(USER_SESSION); sessionLocked = true; pinChangeRequired = false; }
       else { sessionLocked = false; pinChangeRequired = Boolean(currentUser.pinMustChange); }
@@ -2375,7 +2405,25 @@ function updateCloudUi(status = window.VendaMaisCloud?.status?.()) {
   const indicator = $('#cloudStatus'); const text = $('#cloudStatusText'); const hint = $('#cloudSettingsHint');
   if (indicator) { indicator.className = `cloud-status ${status.kind}`; indicator.title = status.message; }
   if (text) text.textContent = status.kind === 'online' ? 'Online' : status.kind === 'syncing' ? 'A sincronizar' : status.kind === 'pending' ? 'Operações pendentes' : status.kind === 'error' ? 'Falha de sincronização' : status.kind === 'configured' ? 'Ligar base online' : 'Só neste dispositivo';
-  if (hint) hint.textContent = status.kind === 'online' ? 'A empresa está ligada: as vendas entram no livro central e os relatórios são partilhados pelas lojas.' : status.kind === 'pending' ? `${status.message}. Não apague os dados deste navegador até a nuvem indicar Online.` : status.kind === 'syncing' ? 'A actualizar os dados partilhados…' : status.kind === 'error' ? `${status.message} Os dados locais foram mantidos; reveja a ligação antes de continuar a vender.` : 'Ligue uma base de dados segura para que todas as lojas trabalhem sobre os mesmos dados.';
+  const pendingOps = window.VendaMaisCloud?.pendingOperations?.() || [];
+  const retryButton = $('#retryPendingSync');
+  if (retryButton) retryButton.hidden = !pendingOps.length || !window.VendaMaisCloud?.connected?.();
+  if (hint) {
+    const base = status.kind === 'online' ? 'A empresa está ligada: as vendas entram no livro central e os relatórios são partilhados pelas lojas.' : status.kind === 'pending' ? `${status.message}. Não apague os dados deste navegador até a nuvem indicar Online.` : status.kind === 'syncing' ? 'A actualizar os dados partilhados…' : status.kind === 'error' ? `${status.message} Os dados locais foram mantidos; reveja a ligação antes de continuar a vender.` : status.kind === 'conflict' ? `${status.message} Não escolha nem apague versões sem revisão.` : 'Ligue uma base de dados segura para que todas as lojas trabalhem sobre os mesmos dados.';
+    const diagnostics = pendingOps.length ? ` ${pendingOps.length} operação(ões) pendente(s): ${pendingOps.map(item => `${item.type} (${item.attempts} tentativa(s)${item.lastError ? `; último erro: ${item.lastError}` : ''})`).join(' · ')}.` : '';
+    hint.textContent = base + diagnostics;
+  }
+  const overview = window.VendaMaisCloud?.syncOverview?.();
+  if (overview) {
+    const connection = $('#syncConnectionValue'); const pending = $('#syncPendingValue'); const last = $('#syncLastValue');
+    const device = $('#syncDeviceLabel'); const history = $('#syncHistoryList'); const conflict = $('#syncConflictDetail');
+    if (connection) connection.textContent = overview.conflict ? 'Conflito a rever' : overview.connected ? (status.kind === 'online' ? 'Ligado e sincronizado' : status.kind === 'syncing' ? 'A sincronizar' : 'Ligado') : 'Desligado';
+    if (pending) pending.textContent = String(overview.pending.length);
+    if (last) last.textContent = overview.lastSuccessfulSync ? new Date(overview.lastSuccessfulSync).toLocaleString('pt-PT') : 'Ainda não confirmada';
+    if (device) device.textContent = `Este dispositivo · ${overview.deviceId}`;
+    if (history) history.innerHTML = overview.history.length ? overview.history.map(item => `<li><span class="sync-history-dot ${item.kind}"></span><span><b>${escapeHtml(item.message || item.kind)}</b><small>${new Date(item.at).toLocaleString('pt-PT')}</small></span></li>`).join('') : '<li>Sem actividade registada.</li>';
+    if (conflict) { conflict.hidden = !overview.conflict; conflict.textContent = overview.conflict ? `Existe um conflito por rever. Revisão base: ${overview.conflict.baseRevision ?? '—'} · revisão remota: ${overview.conflict.remoteRevision ?? '—'}. As versões continuam preservadas.` : ''; }
+  }
 }
 function cloudUserForProfile(profile, authUser) {
   const cloudUserId = profile?.id || authUser?.id || currentUser?.cloudUserId;
@@ -2565,6 +2613,16 @@ document.addEventListener('click', event => {
   const editLocation = event.target.closest('[data-edit-location]'); if (editLocation) return locationModal(locationById(editLocation.dataset.editLocation));
   if (event.target.closest('#manageUsers')) return usersModal();
   if (event.target.closest('#viewAudit')) return auditModal();
+  if (event.target.closest('#retryPendingSync')) {
+    const button = event.target.closest('#retryPendingSync');
+    button.disabled = true;
+    window.VendaMaisCloud?.retryPendingOperations?.().then(result => {
+      if (result?.ok) notify('Todas as operações pendentes foram sincronizadas.');
+      else notify(result?.reason || 'Algumas operações continuam pendentes. Consulte os detalhes da sincronização.');
+      updateCloudUi(window.VendaMaisCloud?.status?.());
+    }).catch(error => notify(error.message || 'Não foi possível repetir a sincronização.')).finally(() => { button.disabled = false; });
+    return;
+  }
   if (event.target.closest('#manageCloud')) return cloudModal();
   if (event.target.closest('#manageIntegrations')) return integrationsModal();
   if (event.target.closest('#newUser')) return userModal();
