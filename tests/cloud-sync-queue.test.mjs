@@ -123,3 +123,35 @@ test('preserva a fila local quando a revisão remota mudou e existe conflito', a
   assert.equal(queued.length, 1);
   assert.match(env.cloud.status().message, /conflito/i);
 });
+
+test('regista as duas versões quando duas lojas alteram a mesma revisão', async () => {
+  const env = createEnvironment({ conflict: true });
+  await connect(env);
+  env.setData({ settings: { company: 'Versão local' }, users: [], products: [{ id: 'local' }], sales: [] });
+  env.cloud.scheduleSave();
+  env.context.navigator.onLine = true;
+  await new Promise(resolve => setTimeout(resolve, 730));
+  const conflict = env.cloud.syncConflict();
+  assert.ok(conflict);
+  assert.equal(conflict.companyId, 'company-A');
+  assert.equal(conflict.userId, 'user-A');
+  assert.equal(conflict.remoteRevision, 1);
+  assert.equal(conflict.localState.settings.company, 'Versão local');
+  assert.equal(conflict.remoteState.settings.company, 'Empresa remota');
+  assert.equal(conflict.resolutionRequired, true);
+});
+
+test('não repete automaticamente uma gravação com conflito já identificado', async () => {
+  const env = createEnvironment({ conflict: true });
+  await connect(env);
+  env.setData({ settings: { company: 'Local' }, users: [], products: [], sales: [] });
+  env.cloud.scheduleSave();
+  env.context.navigator.onLine = true;
+  await new Promise(resolve => setTimeout(resolve, 730));
+  const before = env.calls.filter(call => call.name === 'save_vendamais_state').length;
+  const result = await env.cloud.flushPendingState();
+  const after = env.calls.filter(call => call.name === 'save_vendamais_state').length;
+  assert.equal(result, false);
+  assert.equal(after, before);
+  assert.equal(env.cloud.status().kind, 'conflict');
+});

@@ -7,6 +7,7 @@ window.VendaMaisCloud = (() => {
   const PENDING_SALES_KEY = 'vendamais_pending_sales_v1';
   const PENDING_SALE_UPDATES_KEY = 'vendamais_pending_sale_updates_v1';
   const PENDING_STATE_KEY = 'vendamais_pending_state_changes_v1';
+  const SYNC_CONFLICT_KEY = 'vendamais_sync_conflict_v1';
   let config = readConfig();
   let client = null;
   let companyId = '';
@@ -44,6 +45,33 @@ window.VendaMaisCloud = (() => {
   function savePendingSaleUpdates(sales) { localStorage.setItem(PENDING_SALE_UPDATES_KEY, JSON.stringify(sales)); hooks.onPending?.(pendingCount()); }
   function pendingStateChanges() { try { const value = JSON.parse(localStorage.getItem(PENDING_STATE_KEY)); return Array.isArray(value) ? value : []; } catch { return []; } }
   function savePendingStateChanges(items) { localStorage.setItem(PENDING_STATE_KEY, JSON.stringify(items)); hooks.onPending?.(pendingCount()); }
+  function readSyncConflict() { try { return JSON.parse(localStorage.getItem(SYNC_CONFLICT_KEY)); } catch { return null; } }
+  function activeSyncConflict() {
+    const conflict = readSyncConflict();
+    return conflict && conflict.companyId === companyId && conflict.userId === authUserId ? conflict : null;
+  }
+  function saveSyncConflict(conflict) { localStorage.setItem(SYNC_CONFLICT_KEY, JSON.stringify(conflict)); }
+  async function recordSyncConflict(queuedRecord) {
+    let remoteSnapshot = null;
+    try { remoteSnapshot = await fetchSnapshot(); } catch { /* conservar pelo menos a cópia local */ }
+    const conflict = {
+      id: `conflict_${queuedRecord.id}`,
+      companyId: queuedRecord.companyId,
+      userId: queuedRecord.userId,
+      detectedAt: new Date().toISOString(),
+      baseRevision: queuedRecord.baseRevision,
+      remoteRevision: remoteSnapshot?.revision ?? null,
+      localState: clone(queuedRecord.state),
+      remoteState: remoteSnapshot?.state ? clone(remoteSnapshot.state) : null,
+      resolutionRequired: true
+    };
+    try { saveSyncConflict(conflict); } catch (error) {
+      emitStatus('error', `Conflito detectado. A fila local foi preservada, mas não foi possível guardar o relatório do conflito: ${getErrorMessage(error)}`);
+      return false;
+    }
+    emitStatus('conflict', 'Conflito entre lojas/dispositivos: as duas versões foram preservadas. A sincronização geral está bloqueada até revisão.');
+    return true;
+  }
   function pendingCount() { return pendingSales().length + pendingSaleUpdates().length + pendingStateChanges().length; }
   function currentQueueOwner() { return { companyId, userId: authUserId }; }
   function ownsQueueItem(item) { return Boolean(item && item.companyId === companyId && item.userId === authUserId); }
@@ -211,11 +239,13 @@ window.VendaMaisCloud = (() => {
     const remote = snapshot.state || {};
     remote.sales = sales;
     const localPending = pendingStateChanges().find(item => ownsQueueItem(item));
+    const savedConflict = activeSyncConflict();
     if (localPending) {
       // Não substituir o estado local enquanto houver alterações ainda não confirmadas.
       // A revisão de origem fica na fila para que conflitos sejam detectados pelo servidor.
       revision = Number(snapshot.revision);
-      emitStatus('pending', 'Existem alterações locais por sincronizar. Os dados locais foram preservados.');
+      if (savedConflict) emitStatus('conflict', 'Existe um conflito por resolver. As versões local e remota foram preservadas; não haverá substituição automática.');
+      else emitStatus('pending', 'Existem alterações locais por sincronizar. Os dados locais foram preservados.');
     } else {
       revision = Number(snapshot.revision);
       hooks.replaceData?.(remote, profile, authUser);
@@ -245,6 +275,7 @@ window.VendaMaisCloud = (() => {
     if (!source) return false;
     const queuedRecord = queueState(source);
     if (!queuedRecord) return false;
+    if (activeSyncConflict()) { emitStatus('conflict', 'Sincronização bloqueada: existe um conflito por rever. As alterações continuam guardadas neste dispositivo.'); return false; }
     if (navigator.onLine === false) { emitStatus('pending', 'Sem internet: alterações do sistema guardadas para sincronização'); return false; }
     if (saving || flushingState) { saveAgain = true; return false; }
     saving = true;
@@ -254,7 +285,7 @@ window.VendaMaisCloud = (() => {
       if (error) throw error;
       const nextRevision = Array.isArray(result) ? result[0]?.revision : result?.revision;
       if (nextRevision === undefined || nextRevision === null) {
-        emitStatus('error', 'Conflito de sincronização: outra loja alterou os dados. As alterações deste dispositivo foram preservadas para revisão; não foram sobrescritas.');
+        await recordSyncConflict(queuedRecord);
         return false;
       }
       revision = Number(nextRevision);
@@ -280,6 +311,7 @@ window.VendaMaisCloud = (() => {
   }
   async function flushPendingState() {
     if (!connected() || navigator.onLine === false || flushingState || saving) return false;
+    if (activeSyncConflict()) { emitStatus('conflict', 'Sincronização geral bloqueada até revisão do conflito entre dispositivos.'); return false; }
     const queued = pendingStateChanges().find(item => ownsQueueItem(item));
     if (!queued) return true;
     flushingState = true;
@@ -288,7 +320,7 @@ window.VendaMaisCloud = (() => {
       if (error) throw error;
       const nextRevision = Array.isArray(result) ? result[0]?.revision : result?.revision;
       if (nextRevision === undefined || nextRevision === null) {
-        emitStatus('error', 'Conflito de sincronização: outra loja alterou os dados. A cópia local pendente foi preservada; entre em contacto com a gestão antes de substituir dados.');
+        await recordSyncConflict(queued);
         return false;
       }
       revision = Number(nextRevision);
@@ -537,6 +569,6 @@ window.VendaMaisCloud = (() => {
     setHooks(nextHooks) { hooks = { ...hooks, ...nextHooks }; hooks.onStatus?.(currentStatus); },
     configure, prepare, signIn, bootstrap, signOut, clearConfig, scheduleSave, saveNow, recordSale, updateSale, createFiscalRecord, flushPendingSales, flushPendingState,
     resetPassword, clearBusinessData, resetFinancialDiary, requestAccess, inviteStaff, invitations, accessRequests, reviewAccess, requestDiscount, discountRequests, reviewDiscountRequest, auditEvents, backups,
-    configured, connected, pendingCount, status: () => currentStatus, config: () => config
+    configured, connected, pendingCount, syncConflict: () => { const conflict = activeSyncConflict(); return conflict ? clone(conflict) : null; }, status: () => currentStatus, config: () => config
   };
 })();
