@@ -2249,13 +2249,51 @@ async function scheduleAutomaticBackup() {
     console.warn('VendaMais: cópia automática local não concluída.', error);
   } finally { scheduleAutomaticBackup.running = false; }
 }
+const BACKUP_AUDIT_KEY = 'vendamais_backup_recovery_audit_v1';
+const BACKUP_AUDIT_LIMIT = 200;
+function readBackupAudit() {
+  try {
+    const rows = JSON.parse(localStorage.getItem(BACKUP_AUDIT_KEY) || '[]');
+    return Array.isArray(rows) ? rows.filter(row => row && typeof row === 'object').slice(0, BACKUP_AUDIT_LIMIT) : [];
+  } catch { return []; }
+}
+function recordBackupAudit(action, outcome, backupId, detail = '', actorOverride = null) {
+  try {
+    const rows = readBackupAudit();
+    rows.unshift({
+      id: uid('backup-audit'), at: new Date().toISOString(),
+      company: String(data?.settings?.company || 'Empresa sem nome').slice(0, 120),
+      actor: String(actorOverride?.name || currentUser?.name || currentUser?.fullName || currentUser?.email || 'Utilizador não identificado').slice(0, 120),
+      actorRole: String(actorOverride?.role || currentUser?.role || 'Sem sessão').slice(0, 40),
+      actorId: String(actorOverride?.id || currentUser?.id || '').slice(0, 100),
+      action: String(action || 'Operação').slice(0, 60),
+      outcome: ['success', 'failure', 'cancelled', 'started'].includes(outcome) ? outcome : 'success',
+      backupId: String(backupId || '').slice(0, 100), detail: String(detail || '').slice(0, 500)
+    });
+    localStorage.setItem(BACKUP_AUDIT_KEY, JSON.stringify(rows.slice(0, BACKUP_AUDIT_LIMIT)));
+    return true;
+  } catch { return false; }
+}
+function backupAuditHistoryModal() {
+  if (!isAdministrator()) return notify('Apenas administradores podem consultar o histórico de recuperação.');
+  const rows = readBackupAudit();
+  const labels = { success: 'Concluído', failure: 'Falhou', cancelled: 'Cancelado', started: 'Iniciado' };
+  const list = rows.length ? rows.map(row => {
+    const at = new Date(row.at);
+    const when = Number.isNaN(at.getTime()) ? 'Data desconhecida' : new Intl.DateTimeFormat('pt-PT', { dateStyle: 'medium', timeStyle: 'short' }).format(at);
+    const status = labels[row.outcome] || row.outcome;
+    return `<div class="audit-row"><div><b>${escapeHtml(row.action)} · ${escapeHtml(status)}</b><span>${escapeHtml(when)} · ${escapeHtml(row.actor)} (${escapeHtml(row.actorRole)})</span><span>${escapeHtml(row.company)} · Cópia: ${escapeHtml(row.backupId || '—')}</span>${row.detail ? `<small>${escapeHtml(row.detail)}</small>` : ''}</div></div>`;
+  }).join('') : '<div class="empty-state">Ainda não existem operações de cópia ou recuperação registadas neste navegador.</div>';
+  openModal(`${modalHeader('Histórico de cópias e recuperação', 'Registo local deste navegador; conserva até 200 eventos.')}<div class="audit-list">${list}</div><p class="modal-note">Este histórico ajuda a acompanhar operações neste dispositivo. Não é um registo central inviolável e não fica automaticamente disponível noutros computadores.</p><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`);
+}
+
 async function automaticBackupModal() {
   if (!isAdministrator()) return notify('Apenas administradores podem consultar cópias de segurança.');
   try {
     const rows = await autoBackupTransaction('readonly', store => store.getAll()) || [];
     rows.sort((a, b) => b.day.localeCompare(a.day));
     const list = rows.length ? rows.map(item => `<div class="audit-row"><div><b>${escapeHtml(item.day)} · ${escapeHtml(item.company || 'Empresa')}</b><span>${Number(item.productCount || 0)} produtos · ${Number(item.saleCount || 0)} vendas</span></div><div class="backup-row-actions"><button class="btn secondary" type="button" data-preview-auto-backup="${escapeHtml(item.day)}">Ver / recuperar</button><button class="btn secondary" type="button" data-download-auto-backup="${escapeHtml(item.day)}">Descarregar</button></div></div>`).join('') : '<div class="empty-state">Ainda não existe uma cópia automática. Será criada depois de uma gravação bem-sucedida.</div>';
-    openModal(`${modalHeader('Cópias automáticas neste dispositivo', 'Escolha uma cópia para consultar ou recuperar. O restauro só acontece após análise e confirmação.')}<div class="audit-list">${list}</div><p class="modal-note">Estas cópias ficam neste navegador. Não substituem uma cópia exportada para outro dispositivo ou armazenamento externo. O navegador tem de estar aberto para criar a cópia diária.</p><div class="modal-footer"><button class="btn primary" type="button" data-close-modal>Fechar</button></div>`);
+    openModal(`${modalHeader('Cópias automáticas neste dispositivo', 'Escolha uma cópia para consultar ou recuperar. O restauro só acontece após análise e confirmação.')}<div class="audit-list">${list}</div><p class="modal-note">Estas cópias ficam neste navegador. Não substituem uma cópia exportada para outro dispositivo ou armazenamento externo. O navegador tem de estar aberto para criar a cópia diária.</p><div class="modal-footer"><button class="btn secondary" type="button" data-backup-audit-history>Histórico de operações</button><button class="btn primary" type="button" data-close-modal>Fechar</button></div>`);
   } catch (error) { notify(error.message || 'Não foi possível consultar as cópias automáticas.'); }
 }
 async function previewAutomaticBackup(day) {
@@ -2279,13 +2317,16 @@ async function previewAutomaticBackup(day) {
     const warningMarkup = warnings.length
       ? `<div class="backup-restore-warning"><b>Atenção: diferenças detectadas</b><p>${warnings.map(escapeHtml).join('<br>')}</p></div>`
       : '<div class="backup-restore-ok">A validação estrutural passou e não foram detectados alertas de volume.</div>';
+    recordBackupAudit('Análise de cópia automática', 'success', day, integrity.message);
     openModal(`${modalHeader('Análise da cópia automática', 'Esta análise não altera os dados actuais.')}<div class="audit-list"><div class="audit-row"><div><b>Data da cópia</b><span>${escapeHtml(createdLabel)}</span></div></div><div class="audit-row"><div><b>Empresa</b><span>${escapeHtml(candidate.settings?.company || record.company || 'Empresa')}</span></div></div><div class="audit-row"><div><b>Conteúdo</b><span>${Number(candidate.products?.length || 0)} produtos · ${Number(candidate.sales?.length || 0)} vendas · ${Number(candidate.purchases?.length || 0)} compras</span><span>${escapeHtml(sectionSummary)}</span></div></div></div>${integrityMarkup}${warningMarkup}<p class="modal-note">Ao recuperar, os dados actuais serão substituídos pelos dados desta cópia. O VendaMais tentará descarregar primeiro uma cópia de segurança do estado actual. PINs não estão incluídos nas cópias.</p><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Cancelar</button><button class="btn primary" type="button" data-restore-auto-backup-confirm="${escapeHtml(day)}">Confirmar recuperação</button></div>`);
   } catch (error) {
+    recordBackupAudit('Análise de cópia automática', 'failure', day, error.message || 'Falha na análise');
     notify(error.message || 'Não foi possível analisar esta cópia automática.');
   }
 }
 async function restoreAutomaticBackup(day) {
   if (!isAdministrator()) return notify('Apenas administradores podem recuperar cópias de segurança.');
+  let recoveryActor = currentUser ? { id: currentUser.id, name: currentUser.name || currentUser.fullName || currentUser.email, role: currentUser.role } : null;
   try {
     const record = await autoBackupTransaction('readonly', store => store.get(day));
     if (!record?.payload) return notify('Esta cópia já não está disponível. Actualize a lista e tente novamente.');
@@ -2297,8 +2338,10 @@ async function restoreAutomaticBackup(day) {
     if (integrity.status === 'legacy') warnings.unshift(integrity.message);
     const company = String(candidate.settings?.company || record.company || 'Empresa sem nome');
     const warningText = warnings.length ? `\n\nATENÇÃO — foram encontrados estes riscos:\n• ${warnings.join('\n• ')}` : '';
-    if (!confirm(`Vai recuperar a cópia de ${day} da empresa “${company}”. Os dados actuais serão substituídos.${warningText}\n\nConfirma que pretende continuar?`)) return;
-    if (warnings.length && !confirm('CONFIRMAÇÃO ADICIONAL: compreendeu os avisos e aceita substituir os dados actuais?')) return;
+    if (!confirm(`Vai recuperar a cópia de ${day} da empresa “${company}”. Os dados actuais serão substituídos.${warningText}\n\nConfirma que pretende continuar?`)) { recordBackupAudit('Recuperação de cópia automática', 'cancelled', day, 'Operação cancelada na confirmação inicial.'); return; }
+    if (warnings.length && !confirm('CONFIRMAÇÃO ADICIONAL: compreendeu os avisos e aceita substituir os dados actuais?')) { recordBackupAudit('Recuperação de cópia automática', 'cancelled', day, 'Operação cancelada na confirmação adicional.'); return; }
+    recoveryActor = currentUser ? { id: currentUser.id, name: currentUser.name || currentUser.fullName || currentUser.email, role: currentUser.role } : recoveryActor;
+    recordBackupAudit('Recuperação de cópia automática', 'started', day, 'Validação concluída; recuperação autorizada pelo administrador.', recoveryActor);
     const currentBackup = backupPayload(data);
     download(`vendamais-antes-restauro-${dateISO()}.json`, new Blob([JSON.stringify(currentBackup, null, 2)], { type: 'application/json' }));
     const previousData = data;
@@ -2319,9 +2362,11 @@ async function restoreAutomaticBackup(day) {
     renderAccountButton(); applyRoleInterface(); renderAll(); closeModal();
     if (currentUser && pinChangeRequired) changePinModal(currentUser, true);
     audit('Cópia automática recuperada', `Cópia de ${day} · ${data.products.length} produtos · ${data.sales.length} vendas`, { entityType: 'security' });
+    recordBackupAudit('Recuperação de cópia automática', 'success', day, `${data.products.length} produtos · ${data.sales.length} vendas`, recoveryActor);
     saveData();
     notify('Cópia automática recuperada. A cópia anterior também foi preparada para descarregar.');
   } catch (error) {
+    recordBackupAudit('Recuperação de cópia automática', 'failure', day, error.message || 'Falha na recuperação', recoveryActor);
     notify(error.message || 'Não foi possível recuperar a cópia automática.');
   }
 }
@@ -2337,8 +2382,9 @@ async function downloadAutomaticBackup(day) {
       exportPayload.backupInfo = { ...(exportPayload.backupInfo || {}), integrity: { algorithm: 'SHA-256', checksum: payloadChecksum, scope: 'payload-json' } };
     }
     download(`vendamais-copia-automatica-${day}.json`, new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' }));
+    recordBackupAudit('Descarga de cópia automática', 'success', day, integrity.verified ? 'Checksum SHA-256 confirmado.' : 'Cópia antiga sem confirmação criptográfica.');
     notify(integrity.verified ? `Cópia de ${day} verificada e preparada para descarregar.` : `Cópia antiga de ${day} descarregada sem confirmação criptográfica.`);
-  } catch (error) { notify(error.message || 'Não foi possível descarregar a cópia.'); }
+  } catch (error) { recordBackupAudit('Descarga de cópia automática', 'failure', day, error.message || 'Falha na descarga'); notify(error.message || 'Não foi possível descarregar a cópia.'); }
 }
 
 function backup() {
@@ -2387,6 +2433,8 @@ function restore(file) {
   if (!file) return;
   if (file.size > 25 * 1024 * 1024) { notify('O ficheiro excede o limite de 25 MB.'); return; }
   if (file.size === 0) { notify('O ficheiro está vazio. Escolha uma cópia válida.'); return; }
+  const restoreActor = currentUser ? { id: currentUser.id, name: currentUser.name || currentUser.fullName || currentUser.email, role: currentUser.role } : null;
+  const restoreFileName = String(file.name || 'ficheiro-importado').slice(0, 120);
   const reader = new FileReader();
   reader.onload = async event => {
     try {
@@ -2400,8 +2448,9 @@ function restore(file) {
       const warnings = assessBackupRestore(candidate, data);
       if (integrity.status === 'legacy') warnings.unshift(integrity.message);
       const warningText = warnings.length ? `\n\nATENÇÃO — foram encontrados estes riscos:\n• ${warnings.join('\n• ')}\n\nSó continue se tiver a certeza de que esta é a cópia correcta.` : '';
-      if (!confirm(`Vai substituir os dados actuais pela cópia da empresa “${company}” (${productCount} produtos e ${saleCount} vendas).${warningText}\n\nAntes da substituição, o VendaMais vai descarregar uma cópia dos dados actuais. Confirma que pretende continuar?`)) return;
-      if (warnings.length && !confirm('CONFIRMAÇÃO ADICIONAL: compreendeu os avisos? A restauração substitui os dados actuais e pode fazer desaparecer registos que não existam nesta cópia. Pretende mesmo continuar?')) return;
+      if (!confirm(`Vai substituir os dados actuais pela cópia da empresa “${company}” (${productCount} produtos e ${saleCount} vendas).${warningText}\n\nAntes da substituição, o VendaMais vai descarregar uma cópia dos dados actuais. Confirma que pretende continuar?`)) { recordBackupAudit('Restauro de ficheiro', 'cancelled', restoreFileName, 'Operação cancelada na confirmação inicial.', restoreActor); return; }
+      if (warnings.length && !confirm('CONFIRMAÇÃO ADICIONAL: compreendeu os avisos? A restauração substitui os dados actuais e pode fazer desaparecer registos que não existam nesta cópia. Pretende mesmo continuar?')) { recordBackupAudit('Restauro de ficheiro', 'cancelled', restoreFileName, 'Operação cancelada na confirmação adicional.', restoreActor); return; }
+      recordBackupAudit('Restauro de ficheiro', 'started', restoreFileName, `Empresa da cópia: ${company}.`, restoreActor);
       const currentBackup = backupPayload(data);
       download(`vendamais-antes-restauro-${dateISO()}.json`, new Blob([JSON.stringify(currentBackup, null, 2)], { type: 'application/json' }));
       const previousData = data;
@@ -2421,14 +2470,16 @@ function restore(file) {
       $('#companyName').textContent = data.settings.company;
       renderAccountButton(); applyRoleInterface(); renderAll();
       if (currentUser && pinChangeRequired) changePinModal(currentUser, true);
+      recordBackupAudit('Restauro de ficheiro', 'success', restoreFileName, `${productCount} produtos · ${saleCount} vendas`, restoreActor);
       notify('Cópia restaurada. A cópia anterior também foi descarregada.');
     } catch (error) {
+      recordBackupAudit('Restauro de ficheiro', 'failure', restoreFileName, error.message || 'Falha no restauro do ficheiro.', restoreActor);
       notify(error.message || 'Este ficheiro não parece ser uma cópia válida do VendaMais.');
     } finally {
       const picker = $('#restoreData'); if (picker) picker.value = '';
     }
   };
-  reader.onerror = () => notify('Não foi possível ler o ficheiro seleccionado.');
+  reader.onerror = () => { recordBackupAudit('Restauro de ficheiro', 'failure', restoreFileName, 'Não foi possível ler o ficheiro seleccionado.', restoreActor); notify('Não foi possível ler o ficheiro seleccionado.'); };
   reader.readAsText(file);
 }
 function clearBusinessDataModal() {
@@ -2706,9 +2757,31 @@ async function cloudBackupModal() {
   if (!canManage()) return notify('Apenas administradores e gerentes podem consultar cópias online.');
   try {
     const backups = await window.VendaMaisCloud.backups();
-    const rows = backups.length ? backups.map(item => `<div class="audit-row"><div><b>Cópia central</b><span>Estado geral guardado no Supabase · ID ${escapeHtml(String(item.id).slice(0, 8))}</span></div><div class="backup-row-actions"><small>${fullDate(item.created_at)}</small><button class="btn secondary" type="button" data-download-cloud-backup="${escapeHtml(item.id)}">Descarregar</button></div></div>`).join('') : '<div class="empty-state">Ainda não há cópias online. A primeira venda ou alteração sincronizada cria uma.</div>';
-    openModal(`${modalHeader('Cópias automáticas online', 'Guardadas centralmente no Supabase, separadas das cópias locais.')}<div class="audit-list">${rows}</div><p class="modal-note">A cópia central contém o estado geral e o livro de vendas até à data registada. As vendas são mantidas numa tabela separada. Alterações feitas posteriormente a vendas antigas não têm histórico de versões nesta cópia. O descarregamento não altera nem recupera os dados.</p><div class="modal-footer"><button class="btn primary" type="button" data-close-modal>Fechar</button></div>`);
+    const rows = backups.length ? backups.map(item => `<div class="audit-row"><div><b>Cópia central</b><span>Estado geral guardado no Supabase · ID ${escapeHtml(String(item.id).slice(0, 8))}</span></div><div class="backup-row-actions"><small>${fullDate(item.created_at)}</small><button class="btn secondary" type="button" data-preview-cloud-backup="${escapeHtml(item.id)}">Analisar</button></div></div>`).join('') : '<div class="empty-state">Ainda não há cópias online. A primeira venda ou alteração sincronizada cria uma.</div>';
+    openModal(`${modalHeader('Cópias automáticas online', 'Analise uma cópia antes de a preparar para recuperação.')}<div class="audit-list">${rows}</div><p class="modal-note">A cópia central contém o estado geral e o livro de vendas reconstituído até à data registada. Alterações posteriores feitas em vendas antigas não têm histórico de versões nesta cópia. A análise não altera dados. O descarregamento não altera nem recupera os dados; apenas prepara um ficheiro para o fluxo de restauro local.</p><div class="modal-footer"><button class="btn primary" type="button" data-close-modal>Fechar</button></div>`);
   } catch (error) { notify(error.message || 'Não foi possível carregar as cópias online.'); }
+}
+async function previewCloudBackup(backupId, button) {
+  if (!canManage()) return notify('Apenas administradores e gerentes podem analisar cópias online.');
+  try {
+    if (button) button.disabled = true;
+    const remote = await window.VendaMaisCloud.backupDetails(backupId);
+    const candidate = remote.state;
+    validateBackupPayload(candidate);
+    const warnings = assessBackupRestore(candidate, data);
+    const summarySections = ['products', 'sales', 'purchases', 'customers', 'suppliers', 'movements', 'expenses', 'receipts', 'journalEntries', 'cashSessions', 'employees', 'assets', 'contracts'];
+    const summary = summarySections.filter(key => Array.isArray(candidate[key]) && candidate[key].length).map(key => `${candidate[key].length} ${key}`).join(' · ') || 'Sem registos nas secções resumidas';
+    const company = String(candidate.settings?.company || 'Empresa sem nome');
+    const warningsMarkup = warnings.length
+      ? `<div class="backup-restore-warning"><b>Atenção: diferenças em relação a este dispositivo</b><p>${warnings.map(escapeHtml).join('<br>')}</p></div>`
+      : '<div class="backup-restore-ok">A estrutura passou na validação e não foram detectados alertas de volume.</div>';
+    recordBackupAudit('Análise de cópia online', 'success', remote.id, `Cópia criada em ${remote.createdAt || 'data não indicada'}.`);
+    const historicalNote = 'As vendas foram reconstituídas do livro central pela data de ocorrência. Alterações posteriores feitas em vendas antigas não têm versões históricas; por isso, esta cópia pode não representar exactamente o estado de cada venda no momento em que foi criada.';
+    openModal(`${modalHeader('Análise da cópia online', 'Esta análise é apenas de leitura. Nenhum dado será substituído.')}<div class="audit-list"><div class="audit-row"><div><b>Empresa</b><span>${escapeHtml(company)}</span></div></div><div class="audit-row"><div><b>Data da cópia</b><span>${escapeHtml(fullDate(remote.createdAt))}</span></div></div><div class="audit-row"><div><b>Conteúdo</b><span>${Number(candidate.products?.length || 0)} produtos · ${Number(candidate.sales?.length || 0)} vendas · ${Number(candidate.purchases?.length || 0)} compras</span><span>${escapeHtml(summary)}</span></div></div><div class="audit-row"><div><b>Identificador</b><span>${escapeHtml(String(remote.id))}</span></div></div></div>${warningsMarkup}<div class="backup-restore-warning"><b>Limitação histórica das vendas</b><p>${escapeHtml(historicalNote)}</p></div><p class="modal-note">Para recuperar esta cópia com segurança: descarregue o ficheiro, volte a Definições → Cópia de segurança → Restaurar cópia e seleccione o JSON descarregado. O processo existente verificará o checksum, guardará uma cópia local actual e pedirá confirmação antes de substituir os dados. A recuperação é local; não escreve automaticamente no Supabase.</p><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Cancelar</button><button class="btn primary" type="button" data-download-cloud-backup="${escapeHtml(remote.id)}">Descarregar cópia para recuperação</button></div>`);
+  } catch (error) {
+    recordBackupAudit('Análise de cópia online', 'failure', backupId, error.message || 'Falha na análise online');
+    notify(error.message || 'Não foi possível analisar esta cópia online.');
+  } finally { if (button) button.disabled = false; }
 }
 async function downloadCloudBackup(backupId, button) {
   if (!canManage()) return notify('Apenas administradores e gerentes podem descarregar cópias online.');
@@ -2727,8 +2800,10 @@ async function downloadCloudBackup(backupId, button) {
     payload.backupInfo.integrity = { algorithm: 'SHA-256', checksum, scope: 'payload-json' };
     const stamp = String(remote.createdAt || '').slice(0, 10) || dateISO();
     download(`vendamais-copia-online-${stamp}.json`, new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+    recordBackupAudit('Descarga de cópia online', 'success', remote.id, `${remote.salesCount} vendas; checksum SHA-256 preparado.`);
     notify(`Cópia online descarregada e verificada. ${remote.salesCount} vendas incluídas.`);
   } catch (error) {
+    recordBackupAudit('Descarga de cópia online', 'failure', backupId, error.message || 'Falha na descarga online');
     notify(error.message || 'Não foi possível descarregar a cópia online.');
   } finally { if (button) button.disabled = false; }
 }
@@ -2862,6 +2937,8 @@ document.addEventListener('click', event => {
   if (event.target.closest('#savePgcaMapping')) return savePgcaMapping();
   if (event.target.closest('#backupData')) return backup();
   if (event.target.closest('#automaticBackups')) return automaticBackupModal();
+  if (event.target.closest('[data-backup-audit-history]')) return backupAuditHistoryModal();
+  const cloudBackupPreview = event.target.closest('[data-preview-cloud-backup]'); if (cloudBackupPreview) return previewCloudBackup(cloudBackupPreview.dataset.previewCloudBackup, cloudBackupPreview);
   const cloudBackupDownload = event.target.closest('[data-download-cloud-backup]'); if (cloudBackupDownload) return downloadCloudBackup(cloudBackupDownload.dataset.downloadCloudBackup, cloudBackupDownload);
   const autoBackupPreview = event.target.closest('[data-preview-auto-backup]'); if (autoBackupPreview) return previewAutomaticBackup(autoBackupPreview.dataset.previewAutoBackup);
   const autoBackupRestore = event.target.closest('[data-restore-auto-backup-confirm]'); if (autoBackupRestore) return restoreAutomaticBackup(autoBackupRestore.dataset.restoreAutoBackupConfirm);
