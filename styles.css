@@ -599,3 +599,23 @@ hr,.divider{border-color:#d6e0e8}
 
 /* Etapa 16 — pesquisa, filtros e resumo da presença dos dispositivos */
 .device-presence-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:0 0 12px}.device-presence-summary>div{min-width:0;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--panel, #fff)}.device-presence-summary small,.device-presence-tools label>span{display:block;color:var(--muted);font-size:10px;margin-bottom:5px}.device-presence-summary b{font-size:19px;line-height:1.2}.device-presence-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,.38fr);gap:9px;margin-bottom:12px}.device-presence-tools label{display:block;min-width:0}.device-presence-tools input,.device-presence-tools select{width:100%;min-height:40px;border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--panel, #fff);color:var(--text, #26352e);font:inherit;font-size:12px}.device-presence-tools input:focus,.device-presence-tools select:focus{outline:2px solid var(--accent, #4b8c70);outline-offset:1px}@media(max-width:520px){.device-presence-summary{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.device-presence-summary>div{padding:9px}.device-presence-summary small{font-size:9px}.device-presence-summary b{font-size:17px}.device-presence-tools{grid-template-columns:1fr}}
+
+/* Etapa 18 — diagnóstico e alertas operacionais dos dispositivos */
+.device-health-panel{border:1px solid var(--line);border-radius:11px;padding:12px;margin:0 0 12px;background:var(--panel, #fff)}
+.device-health-panel.healthy{border-color:#b8dfc8;background:#f3faf5}
+.device-health-panel.healthy>div{display:grid;gap:4px}
+.device-health-panel.healthy b{color:#187447;font-size:13px}
+.device-health-panel small{display:block;color:var(--muted);font-size:11px;line-height:1.45}
+.device-health-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:12px}
+.device-health-heading span{color:var(--muted);font-size:10px}
+.device-health-list{list-style:none;padding:0;margin:0;display:grid;gap:7px;max-height:190px;overflow:auto}
+.device-health-alert{display:flex;align-items:flex-start;gap:8px;padding:8px;border-radius:8px;background:#fff8ed}
+.device-health-alert.critical{background:#fff1f0}
+.device-health-dot{flex:0 0 8px;width:8px;height:8px;border-radius:50%;margin-top:4px;background:#b7791f}
+.device-health-alert.critical .device-health-dot{background:#c0392b}
+.device-health-alert b{display:block;font-size:11px;margin-bottom:3px}
+.device-health-alert small{font-size:10px}
+@media(max-width:520px){.device-health-heading{align-items:flex-start;flex-direction:column}.device-health-list{max-height:240px}}
+
+/* Etapa 19 — histórico local de incidentes do monitor de dispositivos */
+.device-incident-list{display:grid;gap:8px;max-height:58vh;overflow:auto}.device-incident-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px;border:1px solid var(--line);border-left:4px solid #b7791f;border-radius:9px;background:var(--panel,#fff)}.device-incident-row.critical{border-left-color:#c0392b}.device-incident-row.resolved{border-left-color:#23834d}.device-incident-row>div{display:grid;gap:4px;min-width:0}.device-incident-row b{font-size:12px}.device-incident-row small,.device-incident-row time{font-size:10px;color:var(--muted);line-height:1.45}.device-incident-row time{white-space:nowrap}@media(max-width:520px){.device-incident-row{flex-direction:column;gap:5px}.device-incident-row time{white-space:normal}}

@@ -408,3 +408,8 @@ Todas as alterações relevantes deste projecto são documentadas neste ficheiro
 - As correspondências ficam identificadas como sugestões, para revisão humana. A importação não cria receitas/despesas, não altera saldos e não marca automaticamente movimentos como definitivamente reconciliados.
 - Mantida a conferência simples de saldos já existente.
 - Sem migração SQL: os dados são guardados nas colecções do estado da aplicação.
+
+## Etapa 19 — Histórico de incidentes de sincronização
+- Adicionado histórico local de alertas detectados e condições resolvidas no monitor de dispositivos.
+- Histórico limitado a 300 eventos e acessível apenas a administradores na interface.
+- Sem migração SQL e sem alterações aos dados comerciais.

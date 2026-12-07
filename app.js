@@ -2662,27 +2662,126 @@ function devicePresenceStatus(device, now = Date.now()) {
   return { key: 'offline', label: 'Sem contacto recente', tone: 'offline', seen };
 }
 
+function filteredDevicePresence(devices, filter = 'all', search = '', now = Date.now()) {
+  const normalizedSearch = String(search || '').trim().toLocaleLowerCase('pt');
+  return devices.map(device => ({ device, presence: devicePresenceStatus(device, now), pending: Math.max(0, Number(device.pending_count || 0)) }))
+    .filter(({ device, presence, pending }) => {
+      if (filter === 'active' && presence.key !== 'active') return false;
+      if (filter === 'recent' && presence.key !== 'recent') return false;
+      if (filter === 'offline' && presence.key !== 'offline') return false;
+      if (filter === 'pending' && pending === 0) return false;
+      const haystack = [device.user_name, device.role, device.device_label, device.device_id].join(' ').toLocaleLowerCase('pt');
+      return !normalizedSearch || haystack.includes(normalizedSearch);
+    })
+    .sort((a, b) => (b.presence.seen || 0) - (a.presence.seen || 0));
+}
+
+function exportCompanyDevicesCsv(devices, filter = 'all', search = '') {
+  const visible = filteredDevicePresence(devices, filter, search);
+  const cell = value => {
+    const raw = String(value ?? '').replace(/[\r\n]+/g, ' ');
+    const safe = /^[\s]*[=+@\-]/.test(raw) ? `'${raw}` : raw;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+  const rows = [
+    ['Utilizador', 'Função', 'Dispositivo', 'Identificador', 'Estado', 'Operações pendentes', 'Último contacto', 'Última sincronização confirmada'],
+    ...visible.map(({ device, presence, pending }) => [
+      device.user_name || '', device.role || '', device.device_label || '', device.device_id || '', presence.label,
+      pending, device.last_seen_at || '', device.last_sync_at || ''
+    ])
+  ];
+  const csv = '\ufeff' + rows.map(row => row.map(cell).join(';')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `vendamais-dispositivos-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+  return visible.length;
+}
+
+function deviceHealthAlerts(devices, now = Date.now()) {
+  const alerts = [];
+  for (const device of devices || []) {
+    const presence = devicePresenceStatus(device, now);
+    const pending = Math.max(0, Number(device.pending_count || 0));
+    const lastSync = Date.parse(device.last_sync_at || '');
+    if (presence.key === 'offline') alerts.push({ severity: 'warning', key: 'offline', deviceId: device.device_id || '', device: device.device_label || 'Dispositivo', user: device.user_name || 'Utilizador', message: 'Sem contacto há mais de 30 minutos.' });
+    if (pending > 0) alerts.push({ severity: 'critical', key: 'pending', deviceId: device.device_id || '', device: device.device_label || 'Dispositivo', user: device.user_name || 'Utilizador', message: `${pending} operação(ões) aguardam sincronização.` });
+    if (pending > 0 && (!Number.isFinite(lastSync) || now - lastSync > 30 * 60 * 1000)) alerts.push({ severity: 'warning', key: 'sync-stale', deviceId: device.device_id || '', device: device.device_label || 'Dispositivo', user: device.user_name || 'Utilizador', message: 'Não existe sincronização confirmada recente apesar das operações pendentes.' });
+  }
+  return alerts.sort((a, b) => (a.severity === 'critical' ? -1 : 1) - (b.severity === 'critical' ? -1 : 1));
+}
+
+const DEVICE_INCIDENTS_KEY = 'vendamais_device_incidents_v1';
+const DEVICE_INCIDENTS_LIMIT = 300;
+
+function readDeviceIncidentState() {
+  try {
+    const value = JSON.parse(localStorage.getItem(DEVICE_INCIDENTS_KEY) || 'null');
+    return { active: Array.isArray(value?.active) ? value.active : [], events: Array.isArray(value?.events) ? value.events : [] };
+  } catch { return { active: [], events: [] }; }
+}
+
+function recordDeviceIncidentChanges(devices, now = Date.now()) {
+  const state = readDeviceIncidentState();
+  const current = deviceHealthAlerts(devices, now).map(alert => ({
+    id: `${alert.deviceId || alert.user}|${alert.key}`,
+    key: alert.key, severity: alert.severity, deviceId: alert.deviceId || '',
+    device: alert.device || 'Dispositivo', user: alert.user || 'Utilizador', message: alert.message
+  }));
+  const previousById = new Map(state.active.map(item => [item.id, item]));
+  const currentById = new Map(current.map(item => [item.id, item]));
+  const events = [...state.events];
+  for (const item of current) {
+    if (!previousById.has(item.id)) events.unshift({ ...item, event: 'opened', occurredAt: new Date(now).toISOString() });
+  }
+  for (const item of state.active) {
+    if (!currentById.has(item.id)) events.unshift({ ...item, event: 'resolved', occurredAt: new Date(now).toISOString(), message: 'Condição deixou de ser identificada na última consulta.' });
+  }
+  const next = { active: current, events: events.slice(0, DEVICE_INCIDENTS_LIMIT) };
+  try { localStorage.setItem(DEVICE_INCIDENTS_KEY, JSON.stringify(next)); } catch { /* O monitor continua disponível mesmo sem armazenamento local. */ }
+  return next.events;
+}
+
+function deviceIncidentHistoryMarkup(events = readDeviceIncidentState().events) {
+  if (!events.length) return '<div class="empty-state">Ainda não existem incidentes registados neste navegador. O histórico começa a ser criado quando o monitor consulta os dispositivos.</div>';
+  return `<div class="device-incident-list">${events.slice(0, DEVICE_INCIDENTS_LIMIT).map(item => {
+    const date = item.occurredAt && Number.isFinite(Date.parse(item.occurredAt)) ? new Date(item.occurredAt).toLocaleString('pt-PT') : 'Data indisponível';
+    const status = item.event === 'resolved' ? 'Resolvido' : 'Detectado';
+    return `<article class="device-incident-row ${item.event === 'resolved' ? 'resolved' : item.severity}"><div><b>${escapeHtml(item.device || 'Dispositivo')} · ${escapeHtml(item.user || 'Utilizador')}</b><small>${escapeHtml(status)} · ${escapeHtml(item.message || '')}</small></div><time>${escapeHtml(date)}</time></article>`;
+  }).join('')}</div><p class="modal-note">Histórico local deste navegador, limitado aos últimos ${DEVICE_INCIDENTS_LIMIT} eventos. Não é um registo central nem prova de perda de dados.</p>`;
+}
+
+function deviceIncidentHistoryModal() {
+  if (!isAdministrator()) return notify('Apenas o administrador pode consultar o histórico de incidentes.');
+  const events = readDeviceIncidentState().events;
+  openModal(`${modalHeader('Histórico de incidentes', `${events.length} evento(s) guardado(s) neste navegador.`)}${deviceIncidentHistoryMarkup(events)}<div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`);
+}
+
+function deviceHealthAlertsMarkup(devices, now = Date.now()) {
+  const alerts = deviceHealthAlerts(devices, now);
+  const critical = alerts.filter(alert => alert.severity === 'critical').length;
+  const warnings = alerts.length - critical;
+  if (!alerts.length) return `<section class="device-health-panel healthy" aria-live="polite"><div><b>✓ Sem alertas identificados</b><small>Os dispositivos consultados não apresentam pendências nem ausência prolongada de contacto.</small></div></section>`;
+  const rows = alerts.slice(0, 12).map(alert => `<li class="device-health-alert ${alert.severity}"><span class="device-health-dot" aria-hidden="true"></span><span><b>${escapeHtml(alert.device)} · ${escapeHtml(alert.user)}</b><small>${escapeHtml(alert.message)}</small></span></li>`).join('');
+  const extra = alerts.length > 12 ? `<p class="modal-note">Mais ${alerts.length - 12} alerta(s) não apresentados. Use os filtros para localizar os dispositivos.</p>` : '';
+  return `<section class="device-health-panel" aria-live="polite"><div class="device-health-heading"><b>Alertas de sincronização</b><span>${critical} crítico(s) · ${warnings} aviso(s)</span></div><ul class="device-health-list">${rows}</ul>${extra}<p class="modal-note">Os alertas são calculados a partir do último contacto, operações pendentes e última sincronização devolvidos pelo servidor. Não significam, por si só, perda de dados.</p></section>`;
+}
+
 function companyDevicesMarkup(devices, filter = 'all', search = '') {
   const now = Date.now();
-  const normalizedSearch = String(search || '').trim().toLocaleLowerCase('pt');
   const enriched = devices.map(device => ({ device, presence: devicePresenceStatus(device, now), pending: Math.max(0, Number(device.pending_count || 0)) }));
   const activeCount = enriched.filter(item => item.presence.key === 'active').length;
   const pendingCount = enriched.filter(item => item.pending > 0).length;
-  const filtered = enriched.filter(({ device, presence, pending }) => {
-    if (filter === 'active' && presence.key !== 'active') return false;
-    if (filter === 'recent' && presence.key !== 'recent') return false;
-    if (filter === 'offline' && presence.key !== 'offline') return false;
-    if (filter === 'pending' && pending === 0) return false;
-    const haystack = [device.user_name, device.role, device.device_label, device.device_id].join(' ').toLocaleLowerCase('pt');
-    return !normalizedSearch || haystack.includes(normalizedSearch);
-  }).sort((a, b) => (b.presence.seen || 0) - (a.presence.seen || 0));
+  const filtered = filteredDevicePresence(devices, filter, search, now);
   const cards = filtered.map(({ device, presence, pending }) => {
     const lastSeen = Number.isFinite(presence.seen) ? new Date(presence.seen).toLocaleString('pt-PT') : '—';
     const lastSync = device.last_sync_at && Number.isFinite(Date.parse(device.last_sync_at)) ? new Date(device.last_sync_at).toLocaleString('pt-PT') : 'Ainda não confirmada';
     return `<article class="device-presence-card"><div class="device-presence-head"><div><b>${escapeHtml(device.device_label || 'Dispositivo')}</b><small>${escapeHtml(device.user_name || 'Utilizador')} · ${escapeHtml(device.role || '')}</small></div><span class="device-presence-status ${presence.tone}">${presence.label}</span></div><div class="device-presence-meta"><span><small>Identificador</small><b>${escapeHtml(device.device_id || '—')}</b></span><span><small>Operações pendentes</small><b>${pending}</b></span><span><small>Último contacto</small><b>${escapeHtml(lastSeen)}</b></span><span><small>Última sincronização confirmada</small><b>${escapeHtml(lastSync)}</b></span></div></article>`;
   }).join('');
   const empty = devices.length ? 'Nenhum dispositivo corresponde à pesquisa ou ao filtro seleccionado.' : 'Ainda não existem dispositivos registados. O equipamento aparece depois de iniciar sessão e contactar o Supabase com a migração da Etapa 15 instalada.';
-  return `<div class="device-presence-summary"><div><small>Total registado</small><b>${devices.length}</b></div><div><small>Activos agora</small><b>${activeCount}</b></div><div><small>Com pendências</small><b>${pendingCount}</b></div></div><div class="device-presence-tools"><label class="device-presence-search"><span>Pesquisar dispositivo ou utilizador</span><input type="search" id="devicePresenceSearch" value="${escapeHtml(search)}" placeholder="Nome, navegador ou identificador" autocomplete="off"></label><label class="device-presence-filter"><span>Estado</span><select id="devicePresenceFilter"><option value="all" ${filter === 'all' ? 'selected' : ''}>Todos</option><option value="active" ${filter === 'active' ? 'selected' : ''}>Activos agora</option><option value="recent" ${filter === 'recent' ? 'selected' : ''}>Vistos recentemente</option><option value="offline" ${filter === 'offline' ? 'selected' : ''}>Sem contacto</option><option value="pending" ${filter === 'pending' ? 'selected' : ''}>Com pendências</option></select></label></div><div class="device-presence-list">${cards || `<div class="empty-state">${empty}</div>`}</div><p class="modal-note">“Activo agora” significa que o dispositivo comunicou nos últimos 3 minutos. “Visto recentemente” significa até 30 minutos. A presença é actualizada quando a aplicação comunica com o Supabase; um dispositivo desligado pode continuar listado com o último contacto conhecido.</p>`;
+  return `${deviceHealthAlertsMarkup(devices, now)}<div class="device-presence-summary"><div><small>Total registado</small><b>${devices.length}</b></div><div><small>Activos agora</small><b>${activeCount}</b></div><div><small>Com pendências</small><b>${pendingCount}</b></div></div><div class="device-presence-tools"><label class="device-presence-search"><span>Pesquisar dispositivo ou utilizador</span><input type="search" id="devicePresenceSearch" value="${escapeHtml(search)}" placeholder="Nome, navegador ou identificador" autocomplete="off"></label><label class="device-presence-filter"><span>Estado</span><select id="devicePresenceFilter"><option value="all" ${filter === 'all' ? 'selected' : ''}>Todos</option><option value="active" ${filter === 'active' ? 'selected' : ''}>Activos agora</option><option value="recent" ${filter === 'recent' ? 'selected' : ''}>Vistos recentemente</option><option value="offline" ${filter === 'offline' ? 'selected' : ''}>Sem contacto</option><option value="pending" ${filter === 'pending' ? 'selected' : ''}>Com pendências</option></select></label></div><div class="device-presence-list">${cards || `<div class="empty-state">${empty}</div>`}</div><p class="modal-note">“Activo agora” significa que o dispositivo comunicou nos últimos 3 minutos. “Visto recentemente” significa até 30 minutos. A presença é actualizada quando a aplicação comunica com o Supabase; um dispositivo desligado pode continuar listado com o último contacto conhecido.</p>`;
 }
 
 async function companyDevicesModal() {
@@ -2698,7 +2797,7 @@ async function companyDevicesModal() {
     if (!modal) return;
     const focused = keepSearchFocus && document.activeElement?.id === 'devicePresenceSearch';
     const cursor = focused ? $('#devicePresenceSearch')?.selectionStart : null;
-    modal.innerHTML = `${modalHeader('Dispositivos do VendaMais', `${devices.length} dispositivo(s) registado(s) em todos os utilizadores.`)}${companyDevicesMarkup(devices, filter, search)}<div class="modal-footer"><button class="btn secondary" id="refreshCompanyDevices" type="button" ${refreshing ? 'disabled' : ''}>${refreshing ? 'A actualizar…' : '↻ Actualizar lista'}</button><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`;
+    modal.innerHTML = `${modalHeader('Dispositivos do VendaMais', `${devices.length} dispositivo(s) registado(s) em todos os utilizadores.`)}${companyDevicesMarkup(devices, filter, search)}<div class="modal-footer"><button class="btn secondary" id="showDeviceIncidentHistory" type="button">Histórico de incidentes</button><button class="btn secondary" id="exportCompanyDevicesCsv" type="button">⇩ Exportar CSV</button><button class="btn secondary" id="refreshCompanyDevices" type="button" ${refreshing ? 'disabled' : ''}>${refreshing ? 'A actualizar…' : '↻ Actualizar lista'}</button><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`;
     $('#devicePresenceSearch')?.addEventListener('input', event => {
       search = event.currentTarget.value;
       render(true);
@@ -2707,11 +2806,17 @@ async function companyDevicesModal() {
       filter = event.currentTarget.value;
       render(false);
     });
+    $('#showDeviceIncidentHistory')?.addEventListener('click', () => deviceIncidentHistoryModal());
+    $('#exportCompanyDevicesCsv')?.addEventListener('click', () => {
+      const count = exportCompanyDevicesCsv(devices, filter, search);
+      notify(`${count} dispositivo(s) exportado(s) para CSV.`);
+    });
     $('#refreshCompanyDevices')?.addEventListener('click', async () => {
       refreshing = true;
       render(false);
       try {
         devices = await window.VendaMaisCloud.companyDevices();
+        recordDeviceIncidentChanges(devices);
       } catch (error) {
         notify(`Não foi possível actualizar os dispositivos: ${error.message || 'erro de comunicação'}`);
       } finally {
@@ -2727,6 +2832,7 @@ async function companyDevicesModal() {
   };
   try {
     devices = await window.VendaMaisCloud.companyDevices();
+    recordDeviceIncidentChanges(devices);
     render(false);
   } catch (error) {
     $('#modal').innerHTML = `${modalHeader('Dispositivos do VendaMais', 'Não foi possível consultar o registo central.')}<div class="sync-detail">${escapeHtml(error.message || 'Verifique se a migração da Etapa 15 foi aplicada no Supabase.')}</div><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`;
