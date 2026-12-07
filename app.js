@@ -2260,8 +2260,10 @@ function readBackupAudit() {
 function recordBackupAudit(action, outcome, backupId, detail = '', actorOverride = null) {
   try {
     const rows = readBackupAudit();
+    const auditId = uid('backup-audit');
+    const auditAt = new Date().toISOString();
     rows.unshift({
-      id: uid('backup-audit'), at: new Date().toISOString(),
+      id: auditId, at: auditAt,
       company: String(data?.settings?.company || 'Empresa sem nome').slice(0, 120),
       actor: String(actorOverride?.name || currentUser?.name || currentUser?.fullName || currentUser?.email || 'Utilizador não identificado').slice(0, 120),
       actorRole: String(actorOverride?.role || currentUser?.role || 'Sem sessão').slice(0, 40),
@@ -2271,6 +2273,11 @@ function recordBackupAudit(action, outcome, backupId, detail = '', actorOverride
       backupId: String(backupId || '').slice(0, 100), detail: String(detail || '').slice(0, 500)
     });
     localStorage.setItem(BACKUP_AUDIT_KEY, JSON.stringify(rows.slice(0, BACKUP_AUDIT_LIMIT)));
+    const cloud = window.VendaMaisCloud;
+    if (typeof cloud?.recordBackupAuditEvent === 'function' && (actorOverride?.role || currentUser?.role) === 'Administrador') {
+      cloud.recordBackupAuditEvent({ eventId: auditId, occurredAt: auditAt, action: String(action || 'Operação').slice(0, 60), outcome: ['success', 'failure', 'cancelled', 'started'].includes(outcome) ? outcome : 'success', backupId: String(backupId || '').slice(0, 100), detail: String(detail || '').slice(0, 500) })
+        .catch(error => console.warn('VendaMais: evento guardado localmente, mas não foi enviado para a auditoria central.', error));
+    }
     return true;
   } catch { return false; }
 }
@@ -2284,7 +2291,23 @@ function backupAuditHistoryModal() {
     const status = labels[row.outcome] || row.outcome;
     return `<div class="audit-row"><div><b>${escapeHtml(row.action)} · ${escapeHtml(status)}</b><span>${escapeHtml(when)} · ${escapeHtml(row.actor)} (${escapeHtml(row.actorRole)})</span><span>${escapeHtml(row.company)} · Cópia: ${escapeHtml(row.backupId || '—')}</span>${row.detail ? `<small>${escapeHtml(row.detail)}</small>` : ''}</div></div>`;
   }).join('') : '<div class="empty-state">Ainda não existem operações de cópia ou recuperação registadas neste navegador.</div>';
-  openModal(`${modalHeader('Histórico de cópias e recuperação', 'Registo local deste navegador; conserva até 200 eventos.')}<div class="audit-list">${list}</div><p class="modal-note">Este histórico ajuda a acompanhar operações neste dispositivo. Não é um registo central inviolável e não fica automaticamente disponível noutros computadores.</p><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`);
+  openModal(`${modalHeader('Histórico de cópias e recuperação', 'Histórico local e, quando configurado, registos centrais da empresa.')}<div class="audit-list" id="backupAuditHistoryList">${list}</div><p class="modal-note" id="backupAuditCentralStatus">O histórico local fica neste navegador. Os novos eventos são enviados para o Supabase quando existe sessão online e a migração da Etapa 12 está instalada.</p><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`);
+  const cloud = window.VendaMaisCloud;
+  if (cloud?.connected?.()) cloud.auditEvents().then(events => {
+    const central = (events || []).filter(row => row.entity_type === 'backup_recovery').slice(0, 200);
+    const status = $('#backupAuditCentralStatus');
+    if (status) status.textContent = `${central.length} eventos centrais encontrados. O histórico local deste navegador continua preservado.`;
+    const target = $('#backupAuditHistoryList');
+    if (!target || !central.length) return;
+    const labels = { success: 'Concluído', failure: 'Falhou', cancelled: 'Cancelado', started: 'Iniciado' };
+    const centralHtml = central.map(row => {
+      const at = row.created_at ? new Date(row.created_at) : null;
+      const when = at && !Number.isNaN(at.getTime()) ? new Intl.DateTimeFormat('pt-PT', { dateStyle: 'medium', timeStyle: 'short' }).format(at) : 'Data desconhecida';
+      const event = row.event_data || {};
+      return `<div class="audit-row"><div><b>${escapeHtml(row.action || 'Operação')} · ${escapeHtml(labels[event.outcome] || event.outcome || 'Registado')}</b><span>${escapeHtml(when)} · Registo central · ${escapeHtml(String(row.actor_id || 'Utilizador'))}</span><span>Cópia: ${escapeHtml(event.backup_id || row.entity_id || '—')}</span>${row.detail ? `<small>${escapeHtml(row.detail)}</small>` : ''}</div></div>`;
+    }).join('');
+    target.innerHTML = `${centralHtml}${target.innerHTML}`;
+  }).catch(error => { const status = $('#backupAuditCentralStatus'); if (status) status.textContent = `Não foi possível consultar os registos centrais: ${error.message || 'erro de comunicação'}. O histórico local permanece disponível.`; });
 }
 
 async function automaticBackupModal() {
@@ -2631,9 +2654,32 @@ function integrationsModal() {
   $('#integrationsForm').addEventListener('submit', event => { event.preventDefault(); const values = new FormData(event.currentTarget); Object.keys(data.integrations).forEach(key => { data.integrations[key] = values.has(key); }); audit('Integrações actualizadas', 'Preferências operacionais alteradas'); saveData(); closeModal(); notify('Preferências de integração guardadas.'); });
 }
 
+async function companyDevicesModal() {
+  if (!isAdministrator()) return notify('Apenas o administrador pode consultar os dispositivos da empresa.');
+  if (!window.VendaMaisCloud?.connected?.()) return notify('Ligue a base online para consultar os dispositivos.');
+  openModal(`${modalHeader('Dispositivos e lojas', 'A carregar os computadores e os últimos registos de sincronização…')}<div class="empty-state">A consultar o registo central…</div>`);
+  try {
+    const devices = await window.VendaMaisCloud.companyDevices();
+    const now = Date.now();
+    const rows = devices.map(device => {
+      const seen = Date.parse(device.last_seen_at || '');
+      const age = Number.isFinite(seen) ? now - seen : Infinity;
+      const status = age <= 3 * 60 * 1000 ? 'Activo agora' : age <= 30 * 60 * 1000 ? 'Visto recentemente' : 'Sem contacto recente';
+      const tone = age <= 3 * 60 * 1000 ? 'online' : age <= 30 * 60 * 1000 ? 'pending' : 'offline';
+      const pending = Number(device.pending_count || 0);
+      return `<article class="device-presence-card"><div class="device-presence-head"><div><b>${escapeHtml(device.device_label || 'Dispositivo')}</b><small>${escapeHtml(device.user_name || 'Utilizador')} · ${escapeHtml(device.role || '')}</small></div><span class="device-presence-status ${tone}">${status}</span></div><div class="device-presence-meta"><span><small>Loja</small><b>${escapeHtml(locationName(device.location_id))}</b></span><span><small>Pendentes</small><b>${pending}</b></span><span><small>Último contacto</small><b>${Number.isFinite(seen) ? new Date(seen).toLocaleString('pt-PT') : '—'}</b></span><span><small>Última sincronização confirmada</small><b>${device.last_sync_at ? new Date(device.last_sync_at).toLocaleString('pt-PT') : 'Ainda não confirmada'}</b></span></div></article>`;
+    }).join('');
+    const content = rows || '<div class="empty-state">Ainda não existem dispositivos registados. O equipamento aparece depois de iniciar sessão e contactar o Supabase com a migração da Etapa 15 instalada.</div>';
+    $('#modal').innerHTML = `${modalHeader('Dispositivos e lojas', `${devices.length} dispositivo(s) registado(s) nesta empresa.`)}<div class="device-presence-list">${content}</div><p class="modal-note">“Activo agora” significa que o dispositivo comunicou nos últimos 3 minutos. A presença é actualizada quando a aplicação sincroniza; um dispositivo desligado pode continuar listado com o último contacto conhecido.</p><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`;
+  } catch (error) {
+    $('#modal').innerHTML = `${modalHeader('Dispositivos e lojas', 'Não foi possível consultar o registo central.')}<div class="sync-detail">${escapeHtml(error.message || 'Verifique se a migração da Etapa 15 foi aplicada no Supabase.')}</div><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`;
+  }
+}
+
 function cloudInitials(name = '') { return String(name).split(/\s+/).filter(Boolean).map(part => part[0]).join('').slice(0, 3).toUpperCase() || 'VM'; }
 function updateCloudUi(status = window.VendaMaisCloud?.status?.()) {
   const clearExpensesButton = $('#clearFalseExpenses'); if (clearExpensesButton) clearExpensesButton.hidden = !(isAdministrator() && window.VendaMaisCloud?.connected?.());
+  const devicesButton = $('#viewCompanyDevices'); if (devicesButton) devicesButton.hidden = !(isAdministrator() && window.VendaMaisCloud?.connected?.());
   if (!status) return;
   const indicator = $('#cloudStatus'); const text = $('#cloudStatusText'); const hint = $('#cloudSettingsHint');
   if (indicator) { indicator.className = `cloud-status ${status.kind}`; indicator.title = status.message; }
@@ -2650,9 +2696,14 @@ function updateCloudUi(status = window.VendaMaisCloud?.status?.()) {
   if (overview) {
     const connection = $('#syncConnectionValue'); const pending = $('#syncPendingValue'); const last = $('#syncLastValue');
     const device = $('#syncDeviceLabel'); const history = $('#syncHistoryList'); const conflict = $('#syncConflictDetail');
+    const auditPending = $('#syncAuditPendingValue'); const auditSent = $('#syncAuditSentValue'); const auditLast = $('#syncAuditLastValue'); const auditError = $('#syncAuditError');
     if (connection) connection.textContent = overview.conflict ? 'Conflito a rever' : overview.connected ? (status.kind === 'online' ? 'Ligado e sincronizado' : status.kind === 'syncing' ? 'A sincronizar' : 'Ligado') : 'Desligado';
     if (pending) pending.textContent = String(overview.pending.length);
     if (last) last.textContent = overview.lastSuccessfulSync ? new Date(overview.lastSuccessfulSync).toLocaleString('pt-PT') : 'Ainda não confirmada';
+    if (auditPending) auditPending.textContent = String(overview.audit?.pending ?? 0);
+    if (auditSent) auditSent.textContent = String(overview.audit?.sentCount ?? 0);
+    if (auditLast) auditLast.textContent = overview.audit?.lastSentAt ? new Date(overview.audit.lastSentAt).toLocaleString('pt-PT') : 'Ainda não confirmado';
+    if (auditError) { auditError.hidden = !overview.audit?.lastError; auditError.textContent = overview.audit?.lastError ? `Última falha no envio da auditoria: ${overview.audit.lastError}` : ''; }
     if (device) device.textContent = `Este dispositivo · ${overview.deviceId}`;
     if (history) history.innerHTML = overview.history.length ? overview.history.map(item => `<li><span class="sync-history-dot ${item.kind}"></span><span><b>${escapeHtml(item.message || item.kind)}</b><small>${new Date(item.at).toLocaleString('pt-PT')}</small></span></li>`).join('') : '<li>Sem actividade registada.</li>';
     if (conflict) { conflict.hidden = !overview.conflict; conflict.textContent = overview.conflict ? `Existe um conflito por rever. Revisão base: ${overview.conflict.baseRevision ?? '—'} · revisão remota: ${overview.conflict.remoteRevision ?? '—'}. As versões continuam preservadas.` : ''; }
@@ -2831,8 +2882,8 @@ function cloudModal() {
   $('#cloudBackups')?.addEventListener('click', cloudBackupModal);
 }
 
-window.VendaMaisCloud?.setHooks({ getData: () => data, replaceData: replaceDataFromCloud, mergeSale: mergeCloudSale, onDiscountRequest: handleDiscountRequestUpdate, onStatus: updateCloudUi });
-window.addEventListener('online', async () => { try { const cloud = window.VendaMaisCloud; if (cloud?.flushPendingState) await cloud.flushPendingState(); await cloud?.flushPendingSales?.(); notify('Ligação restaurada. A sincronização foi retomada.'); } catch { notify('Ligação restaurada, mas algumas operações continuam pendentes. Verifique o estado da sincronização.'); } });
+window.VendaMaisCloud?.setHooks({ getData: () => data, replaceData: replaceDataFromCloud, mergeSale: mergeCloudSale, onDiscountRequest: handleDiscountRequestUpdate, onStatus: updateCloudUi, onPending: () => updateCloudUi() });
+window.addEventListener('online', async () => { try { const cloud = window.VendaMaisCloud; await cloud?.flushPendingBackupAudit?.(); if (cloud?.flushPendingState) await cloud.flushPendingState(); await cloud?.flushPendingSales?.(); notify('Ligação restaurada. A sincronização foi retomada.'); } catch { notify('Ligação restaurada, mas algumas operações continuam pendentes. Verifique o estado da sincronização.'); } });
 window.addEventListener('offline', () => { if (window.VendaMaisCloud?.connected?.()) notify('Sem internet. As próximas vendas ficam pendentes neste equipamento até a ligação voltar.'); });
 
 document.addEventListener('click', event => {
@@ -2904,6 +2955,7 @@ document.addEventListener('click', event => {
     }).catch(error => notify(error.message || 'Não foi possível repetir a sincronização.')).finally(() => { button.disabled = false; });
     return;
   }
+  if (event.target.closest('#viewCompanyDevices')) return companyDevicesModal();
   if (event.target.closest('#manageCloud')) return cloudModal();
   if (event.target.closest('#manageIntegrations')) return integrationsModal();
   if (event.target.closest('#newUser')) return userModal();

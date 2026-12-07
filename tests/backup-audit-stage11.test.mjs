@@ -33,8 +33,8 @@ test('Etapa 11: recuperação regista início, sucesso, falha e cancelamento com
 });
 
 test('Etapa 11: o histórico informa que é local e não é auditoria central inviolável', () => {
-  assert.match(app, /Registo local deste navegador/);
-  assert.match(app, /Não é um registo central inviolável/i);
+  assert.match(app, /histórico local fica neste navegador/i);
+  assert.match(app, /migração da Etapa 12 está instalada/i);
 });
 
 test('Etapa 11: eventos de auditoria guardam metadados resumidos, não o conteúdo integral da cópia', () => {

@@ -589,3 +589,10 @@ hr,.divider{border-color:#d6e0e8}
 .backup-restore-ok{background:var(--green-soft);border-color:var(--green)}
 .backup-restore-warning p{margin:6px 0 0}
 @media(max-width:600px){.backup-row-actions{width:100%;justify-content:flex-start}.audit-row{flex-wrap:wrap}.backup-row-actions .btn{flex:1}}
+
+/* Etapa 14 — métricas específicas da auditoria central */
+.sync-audit-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:0 0 12px}.sync-audit-metrics>div{min-width:0;background:#f8fbf9;border:1px solid #dce9e2;border-radius:9px;padding:9px}.sync-audit-metrics small{display:block;color:#74847d;font-size:10px;margin-bottom:5px}.sync-audit-metrics strong{display:block;font-size:11px;color:#234b3c;overflow-wrap:anywhere}.sync-audit-error{background:#fff2f0;border-color:#f0c7c2;color:#9a3932}@media(max-width:520px){.sync-audit-metrics{grid-template-columns:1fr 1fr}.sync-audit-metrics>div:last-child{grid-column:span 2}}
+
+
+/* Etapa 15 — painel central de presença dos dispositivos */
+.device-presence-list{display:grid;gap:10px;max-height:58vh;overflow:auto}.device-presence-card{border:1px solid var(--line);border-radius:11px;padding:12px;background:var(--panel, #fff)}.device-presence-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.device-presence-head>div,.device-presence-meta>span{display:grid;gap:4px;min-width:0}.device-presence-head small,.device-presence-meta small{font-size:10px;color:var(--muted);display:block}.device-presence-status{font-size:10px;border-radius:20px;padding:5px 8px;white-space:nowrap;background:#edf1ef;color:#53645b}.device-presence-status.online{background:#e4f5eb;color:#187447}.device-presence-status.pending{background:#fff3df;color:#946016}.device-presence-status.offline{background:#f1eeee;color:#776c6c}.device-presence-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.device-presence-meta b{font-size:11px;overflow-wrap:anywhere}@media(max-width:520px){.device-presence-head{flex-direction:column}.device-presence-meta{grid-template-columns:1fr}}
