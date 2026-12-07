@@ -25,6 +25,8 @@ window.VendaMaisCloud = (() => {
   let flushingState = false;
   let deviceHeartbeatBusy = false;
   let recoveryBusy = false;
+  // Evita duas chamadas simultâneas para a mesma venda nesta sessão.
+  const inFlightSales = new Map();
   let recoveryListenersBound = false;
   let deviceHeartbeatTimer = null;
   let hooks = {};
@@ -80,7 +82,49 @@ window.VendaMaisCloud = (() => {
       history, operationHistory: readOperationHistory().filter(item => item.companyId === (companyId || null) && item.userId === (authUserId || null)).slice(0, 40)
     };
   }
+  function diagnosticReport(now = Date.now()) {
+    const operations = queueDiagnostics();
+    const blocked = operations.filter(item => item.retryable === false);
+    const integrityIssues = operations.filter(item => item.integrityStatus === 'corrompida' || item.failureCategory === 'integridade');
+    const waiting = operations.filter(item => item.retryable !== false && item.nextRetryAt && Number.isFinite(Date.parse(item.nextRetryAt)) && Date.parse(item.nextRetryAt) > now);
+    const due = operations.filter(item => item.retryable !== false && !waiting.includes(item));
+    const categories = operations.reduce((result, item) => { const key = item.failureCategory || (item.lastError ? 'desconhecida' : 'sem_erro'); result[key] = (result[key] || 0) + 1; return result; }, {});
+    const actions = [];
+    if (!connected()) actions.push({ level: 'warning', code: 'sem_ligacao', title: 'Ligação online indisponível', guidance: 'Confirme a internet e a configuração do Supabase. As operações locais continuam guardadas.' });
+    if (activeSyncConflict()) actions.push({ level: 'critical', code: 'conflito', title: 'Conflito de sincronização por rever', guidance: 'Compare as versões antes de continuar. Não apague nem substitua dados sem revisão.' });
+    if (integrityIssues.length) actions.push({ level: 'critical', code: 'integridade', title: `${integrityIssues.length} venda(s) com integridade por rever`, guidance: 'O checksum não corresponde. A venda foi preservada e bloqueada para evitar enviar dados alterados. Faça uma revisão antes de qualquer recuperação.' });
+    if (blocked.length) actions.push({ level: 'critical', code: 'bloqueadas', title: `${blocked.length} operação(ões) bloqueada(s)`, guidance: 'Corrija primeiro permissões, configuração ou dados; não force a repetição automática.' });
+    if (waiting.length) actions.push({ level: 'warning', code: 'em_espera', title: `${waiting.length} operação(ões) a aguardar intervalo`, guidance: 'Aguarde o fim do intervalo de segurança antes de tentar novamente.' });
+    if (due.length && connected()) actions.push({ level: 'warning', code: 'prontas', title: `${due.length} operação(ões) prontas para recuperação`, guidance: 'Use a acção de sincronização pendente quando a sessão estiver estável.' });
+    if (!operations.length && !activeSyncConflict() && connected()) actions.push({ level: 'ok', code: 'normal', title: 'Nenhuma pendência detectada', guidance: 'A consulta actual não encontrou operações pendentes nem conflitos.' });
+    return { total: operations.length, blocked: blocked.length, waiting: waiting.length, due: due.length, integrityIssues: integrityIssues.length, categories, actions };
+  }
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
+  const SALE_QUEUE_META_FIELDS = new Set(['companyId','userId','syncStatus','queuedAt','attempts','lastError','nextRetryAt','failureCategory','retryable','failureGuidance','lastAttemptAt','integrity']);
+  function saleIntegrityPayload(record) {
+    const payload = clone(record || {});
+    for (const key of SALE_QUEUE_META_FIELDS) delete payload[key];
+    return payload;
+  }
+  async function saleChecksum(record) {
+    if (!window.crypto?.subtle || typeof TextEncoder === 'undefined') return null;
+    const bytes = new TextEncoder().encode(JSON.stringify(saleIntegrityPayload(record)));
+    const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+    return `sha256:${Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')}`;
+  }
+  async function verifyQueuedSaleIntegrity(record) {
+    const expected = record?.integrity?.checksum;
+    if (!expected) return { status: 'legacy', verified: false };
+    if (record.integrity.algorithm !== 'SHA-256' || !/^sha256:[a-f0-9]{64}$/i.test(expected)) return { status: 'invalid', verified: false };
+    const actual = await saleChecksum(record);
+    if (!actual) return { status: 'unavailable', verified: false };
+    return actual === expected.toLowerCase() ? { status: 'valid', verified: true } : { status: 'corrupt', verified: false };
+  }
+  function blockCorruptQueuedSale(id) {
+    const items = pendingSales().map(item => item.id === id && ownsQueueItem(item) ? { ...item, retryable: false, failureCategory: 'integridade', failureGuidance: 'A verificação SHA-256 detectou alteração nos dados desta venda. Preserve a operação e solicite revisão antes de qualquer reenvio.', lastError: 'Checksum da venda não corresponde.' } : item);
+    savePendingSales(items);
+    recordOperationEvent('Venda', id, 'bloqueada', { category: 'integridade', error: 'Checksum da venda não corresponde.' });
+  }
   function pendingSales() { try { const value = JSON.parse(localStorage.getItem(PENDING_SALES_KEY)); return Array.isArray(value) ? value : []; } catch { return []; } }
   function savePendingSales(sales) { localStorage.setItem(PENDING_SALES_KEY, JSON.stringify(sales)); hooks.onPending?.(pendingCount()); }
   function pendingSaleUpdates() { try { const value = JSON.parse(localStorage.getItem(PENDING_SALE_UPDATES_KEY)); return Array.isArray(value) ? value : []; } catch { return []; } }
@@ -110,7 +154,7 @@ window.VendaMaisCloud = (() => {
     const owner = item => item.companyId === companyId && item.userId === authUserId;
     const groups = [
       ...pendingStateChanges().filter(owner).map(item => ({ id: item.id, type: 'Dados gerais', queuedAt: item.queuedAt, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null, failureCategory: item.failureCategory || null, retryable: queueItemRetryable(item), guidance: item.failureGuidance || null })),
-      ...pendingSales().filter(owner).map(item => ({ id: item.id, type: 'Venda', queuedAt: item.queuedAt, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null, failureCategory: item.failureCategory || null, retryable: queueItemRetryable(item), guidance: item.failureGuidance || null })),
+      ...pendingSales().filter(owner).map(item => ({ id: item.id, type: 'Venda', queuedAt: item.queuedAt, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null, failureCategory: item.failureCategory || null, retryable: queueItemRetryable(item), guidance: item.failureGuidance || null, integrityStatus: item.integrity?.status || (item.integrity?.checksum ? 'pendente_verificacao' : 'legada') })),
       ...pendingSaleUpdates().filter(owner).map(item => ({ id: item.sale?.id || item.id, type: 'Actualização de venda', queuedAt: item.queuedAt || null, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null, failureCategory: item.failureCategory || null, retryable: queueItemRetryable(item), guidance: item.failureGuidance || null })),
       ...pendingBackupAudit().filter(owner).map(item => ({ id: item.id, type: 'Auditoria de cópia', queuedAt: item.queuedAt || null, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null, failureCategory: item.failureCategory || null, retryable: queueItemRetryable(item), guidance: item.failureGuidance || null }))
     ];
@@ -180,10 +224,13 @@ window.VendaMaisCloud = (() => {
     const next = items.filter(item => !ownsQueueItem(item)); next.push(record);
     try { savePendingStateChanges(next); if (!existing) recordOperationEvent('Dados gerais', record.id, 'guardada'); return record; } catch (error) { emitStatus('error', `Não foi possível guardar a fila de sincronização neste dispositivo: ${getErrorMessage(error)}`); return null; }
   }
-  function queueSale(sale) {
+  async function queueSale(sale) {
     const queued = pendingSales();
     const alreadyQueued = queued.some(item => item.id === sale.id && item.companyId === companyId && item.userId === authUserId);
-    if (!alreadyQueued) queued.push({ ...clone(sale), companyId, userId: authUserId, syncStatus: 'Pendente de sincronização', queuedAt: new Date().toISOString(), attempts: 0, lastError: '', nextRetryAt: null });
+    if (!alreadyQueued) {
+      const integrityChecksum = await saleChecksum(sale);
+      queued.push({ ...clone(sale), companyId, userId: authUserId, syncStatus: 'Pendente de sincronização', queuedAt: new Date().toISOString(), attempts: 0, lastError: '', nextRetryAt: null, ...(integrityChecksum ? { integrity: { algorithm: 'SHA-256', checksum: integrityChecksum, status: 'verificar' } } : { integrity: { algorithm: 'SHA-256', status: 'indisponivel' } }) });
+    }
     savePendingSales(queued);
     if (!alreadyQueued) recordOperationEvent('Venda', sale.id, 'guardada');
     emitStatus('pending', `${queued.length} venda${queued.length === 1 ? '' : 's'} pendente${queued.length === 1 ? '' : 's'} de sincronização`);
@@ -472,14 +519,24 @@ window.VendaMaisCloud = (() => {
   }
   async function recordSale(sale) {
     if (!connected()) return { ok: false, requiresLogin: true };
-    if (navigator.onLine === false) return { ok: true, queued: true, sale: queueSale(sale) };
-    try { return await sendSale(sale); }
-    catch (error) {
-      const message = getErrorMessage(error);
-      if (/network|fetch|internet|failed to fetch/i.test(message)) return { ok: true, queued: true, sale: queueSale(sale) };
-      emitStatus('error', message);
-      return { ok: false, error: message };
-    }
+    if (!sale?.id) return { ok: false, error: 'A venda não contém um identificador único.' };
+    const requestKey = `${companyId}:${authUserId}:${String(sale.id)}`;
+    // Dois cliques ou dois eventos concorrentes partilham a mesma promessa.
+    // O servidor continua a ser a protecção final após reinício/perda de resposta.
+    if (inFlightSales.has(requestKey)) return inFlightSales.get(requestKey);
+    const request = (async () => {
+      if (navigator.onLine === false) return { ok: true, queued: true, sale: await queueSale(sale) };
+      try { return await sendSale(sale); }
+      catch (error) {
+        const message = getErrorMessage(error);
+        if (/network|fetch|internet|failed to fetch|connection|timeout/i.test(message)) return { ok: true, queued: true, sale: await queueSale(sale) };
+        emitStatus('error', message);
+        return { ok: false, error: message };
+      }
+    })();
+    inFlightSales.set(requestKey, request);
+    try { return await request; }
+    finally { if (inFlightSales.get(requestKey) === request) inFlightSales.delete(requestKey); }
   }
   async function flushPendingSaleUpdates() {
     if (!connected() || navigator.onLine === false) return false;
@@ -525,8 +582,19 @@ window.VendaMaisCloud = (() => {
     try {
       for (let index = 0; index < dueMine.length; index += 1) {
         const pending = dueMine[index];
-        try { await sendSale({ ...pending, syncStatus: 'Sincronizada' }); recordOperationEvent('Venda', pending.id, 'sincronizada', { attempts: pending.attempts || 0 }); }
-        catch (error) { annotateQueueFailure('sale', pending.id, error); remaining.push(...dueMine.slice(index)); break; }
+        try {
+          const integrity = await verifyQueuedSaleIntegrity(pending);
+          if (integrity.status === 'corrupt' || integrity.status === 'invalid') { blockCorruptQueuedSale(pending.id); const preserved = pendingSales().find(item => item.id === pending.id && ownsQueueItem(item)); if (preserved) remaining.push(preserved); remaining.push(...dueMine.slice(index + 1)); break; }
+          await sendSale({ ...pending, syncStatus: 'Sincronizada' });
+          recordOperationEvent('Venda', pending.id, 'sincronizada', { attempts: pending.attempts || 0, category: integrity.status === 'legacy' ? 'legada_sem_checksum' : null });
+        }
+        catch (error) {
+          annotateQueueFailure('sale', pending.id, error);
+          const failedRecord = pendingSales().find(item => item.id === pending.id && ownsQueueItem(item));
+          if (failedRecord) remaining.push(failedRecord);
+          remaining.push(...dueMine.slice(index + 1));
+          break;
+        }
       }
       savePendingSales(remaining);
       if (!remaining.length) { await flushPendingSaleUpdates(); }
@@ -537,6 +605,7 @@ window.VendaMaisCloud = (() => {
   function pendingRecoveryPlan(now = Date.now()) {
     const operations = queueDiagnostics();
     const blocked = operations.filter(item => item.retryable === false);
+    const integrityIssues = operations.filter(item => item.integrityStatus === 'corrompida' || item.failureCategory === 'integridade');
     const waiting = operations.filter(item => item.retryable !== false && item.nextRetryAt && Number.isFinite(Date.parse(item.nextRetryAt)) && Date.parse(item.nextRetryAt) > now);
     const due = operations.filter(item => item.retryable !== false && (!item.nextRetryAt || !Number.isFinite(Date.parse(item.nextRetryAt)) || Date.parse(item.nextRetryAt) <= now));
     return { total: operations.length, due: due.length, waiting: waiting.length, blocked: blocked.length, nextRetryAt: waiting.map(item => item.nextRetryAt).sort()[0] || null };
@@ -845,6 +914,6 @@ window.VendaMaisCloud = (() => {
     setHooks(nextHooks) { hooks = { ...hooks, ...nextHooks }; hooks.onStatus?.(currentStatus); hooks.onPending?.(pendingCount()); },
     configure, prepare, signIn, bootstrap, signOut, clearConfig, scheduleSave, saveNow, recordSale, updateSale, createFiscalRecord, flushPendingSales, flushPendingState,
     resetPassword, clearBusinessData, resetFinancialDiary, requestAccess, inviteStaff, invitations, accessRequests, reviewAccess, requestDiscount, discountRequests, reviewDiscountRequest, auditEvents, recordBackupAuditEvent, flushPendingBackupAudit, backups, backupDetails, companyDevices, registerDeviceHeartbeat,
-    configured, connected, pendingCount, pendingOperations: queueDiagnostics, syncOverview, retryPendingOperations, recoverPendingOperations, pendingRecoveryPlan, syncConflict: () => { const conflict = activeSyncConflict(); return conflict ? clone(conflict) : null; }, status: () => currentStatus, config: () => config
+    configured, connected, pendingCount, pendingOperations: queueDiagnostics, syncOverview, diagnosticReport, retryPendingOperations, recoverPendingOperations, pendingRecoveryPlan, syncConflict: () => { const conflict = activeSyncConflict(); return conflict ? clone(conflict) : null; }, status: () => currentStatus, config: () => config
   };
 })();
