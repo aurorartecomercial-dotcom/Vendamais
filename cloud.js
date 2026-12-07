@@ -10,6 +10,7 @@ window.VendaMaisCloud = (() => {
   const PENDING_BACKUP_AUDIT_KEY = 'vendamais_pending_backup_audit_v1';
   const SYNC_CONFLICT_KEY = 'vendamais_sync_conflict_v1';
   const SYNC_HISTORY_KEY = 'vendamais_sync_history_v1';
+  const SYNC_OPERATION_HISTORY_KEY = 'vendamais_sync_operation_history_v1';
   const DEVICE_KEY = 'vendamais_sync_device_v1';
   let config = readConfig();
   let client = null;
@@ -23,6 +24,8 @@ window.VendaMaisCloud = (() => {
   let flushing = false;
   let flushingState = false;
   let deviceHeartbeatBusy = false;
+  let recoveryBusy = false;
+  let recoveryListenersBound = false;
   let deviceHeartbeatTimer = null;
   let hooks = {};
   let currentStatus = { kind: config ? 'configured' : 'offline', message: config ? 'Base online configurada — inicie sessão.' : 'Só neste dispositivo' };
@@ -40,6 +43,14 @@ window.VendaMaisCloud = (() => {
     else localStorage.removeItem(CONFIG_KEY);
   }
   function readHistory() { try { const value = JSON.parse(localStorage.getItem(SYNC_HISTORY_KEY)); return Array.isArray(value) ? value : []; } catch { return []; } }
+  function readOperationHistory() { try { const value = JSON.parse(localStorage.getItem(SYNC_OPERATION_HISTORY_KEY)); return Array.isArray(value) ? value : []; } catch { return []; } }
+  function recordOperationEvent(type, id, status, details = {}) {
+    try {
+      const history = readOperationHistory();
+      history.unshift({ id: String(id || '').slice(0, 120), type: String(type || 'Operação').slice(0, 40), status, at: new Date().toISOString(), attempts: Number(details.attempts || 0), category: details.category || null, error: String(details.error || '').slice(0, 240) || null, companyId: companyId || null, userId: authUserId || null });
+      localStorage.setItem(SYNC_OPERATION_HISTORY_KEY, JSON.stringify(history.slice(0, 300)));
+    } catch { /* o histórico nunca pode bloquear a sincronização */ }
+  }
   function scopedKey(suffix) { return `${suffix}:${companyId || 'local'}:${authUserId || 'anonymous'}`; }
   function deviceId() {
     let id = localStorage.getItem(DEVICE_KEY);
@@ -66,7 +77,7 @@ window.VendaMaisCloud = (() => {
       lastSuccessfulSync: readMetric('vendamais_sync_last_success_v1'),
       audit: { pending: auditPending.length, sentCount: Number(readMetric('vendamais_backup_audit_sent_count_v1') || 0), lastSentAt: readMetric('vendamais_backup_audit_last_sent_v1'), lastAttemptAt: readMetric('vendamais_backup_audit_last_attempt_v1'), lastError: readMetric('vendamais_backup_audit_last_error_v1') },
       deviceId: deviceId(), pending: queueDiagnostics(), conflict: conflict ? { detectedAt: conflict.detectedAt, baseRevision: conflict.baseRevision, remoteRevision: conflict.remoteRevision, resolutionRequired: true } : null,
-      history
+      history, operationHistory: readOperationHistory().filter(item => item.companyId === (companyId || null) && item.userId === (authUserId || null)).slice(0, 40)
     };
   }
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
@@ -79,15 +90,29 @@ window.VendaMaisCloud = (() => {
   function pendingBackupAudit() { try { const value = JSON.parse(localStorage.getItem(PENDING_BACKUP_AUDIT_KEY)); return Array.isArray(value) ? value : []; } catch { return []; } }
   function savePendingBackupAudit(items) { localStorage.setItem(PENDING_BACKUP_AUDIT_KEY, JSON.stringify(items.slice(-500))); hooks.onPending?.(pendingCount()); }
   function safeError(error) { return String(getErrorMessage(error, 'Falha desconhecida')).slice(0, 500); }
+  function classifySyncFailure(error) {
+    const message = safeError(error).toLowerCase();
+    const code = String(error?.code || '').toUpperCase();
+    if (/\b(401|403)\b|jwt|permission denied|not authorized|unauthori[sz]ed|row-level security|rls/.test(message) || ['42501','PGRST301'].includes(code))
+      return { category: 'permissao', retryable: false, guidance: 'Verifique a sessão, o perfil e as permissões da conta.' };
+    if (/\b(404)\b|could not find the function|function .* does not exist|relation .* does not exist|column .* does not exist|schema cache|pgrst202/.test(message) || ['42P01','42703','42883','PGRST202'].includes(code))
+      return { category: 'configuracao', retryable: false, guidance: 'A estrutura do Supabase pode estar desactualizada; confirme as migrações e os nomes das funções.' };
+    if (/invalid input|violates .* constraint|check constraint|duplicate key|\b(22|23)[0-9a-z]{3}\b/.test(message) || code.startsWith('22') || code.startsWith('23'))
+      return { category: 'dados', retryable: false, guidance: 'Revise os dados da operação antes de voltar a tentar.' };
+    if (/network|fetch|internet|timeout|timed out|temporar|connection|\b(429|500|502|503|504)\b/.test(message) || code.startsWith('08') || code === '57014')
+      return { category: 'ligacao', retryable: true, guidance: 'O sistema tentará novamente quando o intervalo de segurança terminar.' };
+    return { category: 'desconhecida', retryable: true, guidance: 'A operação será tentada novamente com intervalo progressivo.' };
+  }
+  function queueItemRetryable(item) { return item?.retryable !== false; }
   function saveAuditMetric(key, value) { try { localStorage.setItem(scopedKey(key), String(value)); } catch { /* métricas nunca podem bloquear a entrega da auditoria */ } }
   function clearAuditMetric(key) { try { localStorage.removeItem(scopedKey(key)); } catch { /* métricas são auxiliares */ } }
   function queueDiagnostics() {
     const owner = item => item.companyId === companyId && item.userId === authUserId;
     const groups = [
-      ...pendingStateChanges().filter(owner).map(item => ({ id: item.id, type: 'Dados gerais', queuedAt: item.queuedAt, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null })),
-      ...pendingSales().filter(owner).map(item => ({ id: item.id, type: 'Venda', queuedAt: item.queuedAt, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null })),
-      ...pendingSaleUpdates().filter(owner).map(item => ({ id: item.sale?.id || item.id, type: 'Actualização de venda', queuedAt: item.queuedAt || null, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null })),
-      ...pendingBackupAudit().filter(owner).map(item => ({ id: item.id, type: 'Auditoria de cópia', queuedAt: item.queuedAt || null, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null }))
+      ...pendingStateChanges().filter(owner).map(item => ({ id: item.id, type: 'Dados gerais', queuedAt: item.queuedAt, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null, failureCategory: item.failureCategory || null, retryable: queueItemRetryable(item), guidance: item.failureGuidance || null })),
+      ...pendingSales().filter(owner).map(item => ({ id: item.id, type: 'Venda', queuedAt: item.queuedAt, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null, failureCategory: item.failureCategory || null, retryable: queueItemRetryable(item), guidance: item.failureGuidance || null })),
+      ...pendingSaleUpdates().filter(owner).map(item => ({ id: item.sale?.id || item.id, type: 'Actualização de venda', queuedAt: item.queuedAt || null, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null, failureCategory: item.failureCategory || null, retryable: queueItemRetryable(item), guidance: item.failureGuidance || null })),
+      ...pendingBackupAudit().filter(owner).map(item => ({ id: item.id, type: 'Auditoria de cópia', queuedAt: item.queuedAt || null, attempts: Number(item.attempts || 0), lastError: item.lastError || '', nextRetryAt: item.nextRetryAt || null, failureCategory: item.failureCategory || null, retryable: queueItemRetryable(item), guidance: item.failureGuidance || null }))
     ];
     return groups.sort((a,b) => String(a.queuedAt || '').localeCompare(String(b.queuedAt || '')));
   }
@@ -100,7 +125,9 @@ window.VendaMaisCloud = (() => {
       const itemId = kind === 'saleUpdate' ? (item.sale?.id || item.id) : item.id;
       if (itemId !== id || !ownsQueueItem(item)) return item;
       const attempts = Number(item.attempts || 0) + 1;
-      return { ...item, attempts, lastError: safeError(error), lastAttemptAt: new Date(now).toISOString(), nextRetryAt: new Date(now + retryDelay(attempts)).toISOString() };
+      const failure = classifySyncFailure(error);
+      recordOperationEvent(kind === 'state' ? 'Dados gerais' : kind === 'sale' ? 'Venda' : 'Actualização de venda', id, 'falhou', { attempts, category: failure.category, error: safeError(error) });
+      return { ...item, attempts, lastError: safeError(error), failureCategory: failure.category, retryable: failure.retryable, failureGuidance: failure.guidance, lastAttemptAt: new Date(now).toISOString(), nextRetryAt: failure.retryable ? new Date(now + retryDelay(attempts)).toISOString() : null };
     });
     if (kind === 'state') savePendingStateChanges(items);
     else if (kind === 'sale') savePendingSales(items);
@@ -151,12 +178,14 @@ window.VendaMaisCloud = (() => {
     const existing = items.find(item => ownsQueueItem(item));
     const record = { id: existing?.id || `state_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`, ...currentQueueOwner(), baseRevision: existing?.baseRevision ?? revision, queuedAt: existing?.queuedAt || new Date().toISOString(), updatedAt: new Date().toISOString(), attempts: existing?.attempts || 0, lastError: existing?.lastError || '', lastAttemptAt: existing?.lastAttemptAt || null, nextRetryAt: existing?.nextRetryAt || null, state: serialisableState(data) };
     const next = items.filter(item => !ownsQueueItem(item)); next.push(record);
-    try { savePendingStateChanges(next); return record; } catch (error) { emitStatus('error', `Não foi possível guardar a fila de sincronização neste dispositivo: ${getErrorMessage(error)}`); return null; }
+    try { savePendingStateChanges(next); if (!existing) recordOperationEvent('Dados gerais', record.id, 'guardada'); return record; } catch (error) { emitStatus('error', `Não foi possível guardar a fila de sincronização neste dispositivo: ${getErrorMessage(error)}`); return null; }
   }
   function queueSale(sale) {
     const queued = pendingSales();
-    if (!queued.some(item => item.id === sale.id && item.companyId === companyId && item.userId === authUserId)) queued.push({ ...clone(sale), companyId, userId: authUserId, syncStatus: 'Pendente de sincronização', queuedAt: new Date().toISOString(), attempts: 0, lastError: '', nextRetryAt: null });
+    const alreadyQueued = queued.some(item => item.id === sale.id && item.companyId === companyId && item.userId === authUserId);
+    if (!alreadyQueued) queued.push({ ...clone(sale), companyId, userId: authUserId, syncStatus: 'Pendente de sincronização', queuedAt: new Date().toISOString(), attempts: 0, lastError: '', nextRetryAt: null });
     savePendingSales(queued);
+    if (!alreadyQueued) recordOperationEvent('Venda', sale.id, 'guardada');
     emitStatus('pending', `${queued.length} venda${queued.length === 1 ? '' : 's'} pendente${queued.length === 1 ? '' : 's'} de sincronização`);
     return queued.find(item => item.id === sale.id && item.companyId === companyId && item.userId === authUserId) || sale;
   }
@@ -342,6 +371,7 @@ window.VendaMaisCloud = (() => {
       else emitStatus('online', 'Dados online sincronizados');
     }
     subscribe();
+    bindRecoveryListeners();
     registerDeviceHeartbeat(!pendingCount()).catch(() => {});
     if (deviceHeartbeatTimer && typeof clearInterval === 'function') clearInterval(deviceHeartbeatTimer);
     deviceHeartbeatTimer = typeof setInterval === 'function' ? setInterval(() => { if (connected() && navigator.onLine !== false) registerDeviceHeartbeat(!pendingCount()).catch(() => {}); }, 60000) : null;
@@ -409,6 +439,7 @@ window.VendaMaisCloud = (() => {
     if (activeSyncConflict()) { emitStatus('conflict', 'Sincronização geral bloqueada até revisão do conflito entre dispositivos.'); return false; }
     const queued = pendingStateChanges().find(item => ownsQueueItem(item));
     if (!queued) return true;
+    if (!queueItemRetryable(queued)) { emitStatus('error', `Sincronização bloqueada por falha ${queued.failureCategory || 'não recuperável'}: ${queued.failureGuidance || 'corrija o problema antes de tentar novamente.'}`); return false; }
     if (queued.nextRetryAt && Date.parse(queued.nextRetryAt) > Date.now()) { emitStatus('pending', `Sincronização geral aguarda nova tentativa automática em ${new Date(queued.nextRetryAt).toLocaleTimeString()}.`); return false; }
     flushingState = true;
     try {
@@ -422,6 +453,7 @@ window.VendaMaisCloud = (() => {
       revision = Number(nextRevision);
       rebaseNewerQueuedState(queued, revision);
       savePendingStateChanges(pendingStateChanges().filter(item => item.id !== queued.id));
+      recordOperationEvent('Dados gerais', queued.id, 'sincronizada', { attempts: queued.attempts || 0 });
       emitStatus(pendingCount() ? 'pending' : 'online', pendingCount() ? `${pendingCount()} operação(ões) aguardam sincronização` : 'Dados online sincronizados');
       registerDeviceHeartbeat(!pendingCount()).catch(() => {});
       return true;
@@ -454,7 +486,7 @@ window.VendaMaisCloud = (() => {
     const queued = pendingSaleUpdates();
     const mine = queued.filter(item => item.companyId === companyId && item.userId === authUserId);
     if (!mine.length) { if (queued.length) emitStatus('pending', 'Há actualizações de vendas antigas ou de outra sessão. Foram preservadas e não serão enviadas automaticamente.'); return queued.length === 0; }
-    const due = mine.filter(item => !item.nextRetryAt || Date.parse(item.nextRetryAt) <= Date.now());
+    const due = mine.filter(item => queueItemRetryable(item) && (!item.nextRetryAt || Date.parse(item.nextRetryAt) <= Date.now()));
     if (!due.length) return false;
     const remaining = queued.filter(item => !ownsQueueItem(item) || !due.includes(item));
     for (let index = 0; index < due.length; index += 1) {
@@ -462,6 +494,7 @@ window.VendaMaisCloud = (() => {
       try {
         const { error } = await client.from('sales_ledger').update({ sale_data: clone(sale), status: sale.status || 'Concluída', total: Number(sale.total || 0) }).eq('company_id', companyId).eq('sale_id', sale.id);
         if (error) throw error;
+        recordOperationEvent('Actualização de venda', sale.id, 'sincronizada', { attempts: due[index].attempts || 0 });
       } catch (error) {
         annotateQueueFailure('saleUpdate', sale.id, error);
         const updated = pendingSaleUpdates().find(item => item.sale?.id === sale.id && ownsQueueItem(item));
@@ -479,7 +512,7 @@ window.VendaMaisCloud = (() => {
     if (pendingStateChanges().some(item => ownsQueueItem(item))) { const synced = await flushPendingState(); if (!synced) return false; }
     const queued = pendingSales();
     const mine = queued.filter(item => ownsQueueItem(item));
-    const dueMine = mine.filter(item => !item.nextRetryAt || Date.parse(item.nextRetryAt) <= Date.now());
+    const dueMine = mine.filter(item => queueItemRetryable(item) && (!item.nextRetryAt || Date.parse(item.nextRetryAt) <= Date.now()));
     const foreignOrLegacy = queued.filter(item => !ownsQueueItem(item));
     if (!mine.length) {
       const updatesSynced = await flushPendingSaleUpdates();
@@ -492,7 +525,7 @@ window.VendaMaisCloud = (() => {
     try {
       for (let index = 0; index < dueMine.length; index += 1) {
         const pending = dueMine[index];
-        try { await sendSale({ ...pending, syncStatus: 'Sincronizada' }); }
+        try { await sendSale({ ...pending, syncStatus: 'Sincronizada' }); recordOperationEvent('Venda', pending.id, 'sincronizada', { attempts: pending.attempts || 0 }); }
         catch (error) { annotateQueueFailure('sale', pending.id, error); remaining.push(...dueMine.slice(index)); break; }
       }
       savePendingSales(remaining);
@@ -501,13 +534,46 @@ window.VendaMaisCloud = (() => {
       return remaining.length === 0;
     } finally { flushing = false; }
   }
+  function pendingRecoveryPlan(now = Date.now()) {
+    const operations = queueDiagnostics();
+    const blocked = operations.filter(item => item.retryable === false);
+    const waiting = operations.filter(item => item.retryable !== false && item.nextRetryAt && Number.isFinite(Date.parse(item.nextRetryAt)) && Date.parse(item.nextRetryAt) > now);
+    const due = operations.filter(item => item.retryable !== false && (!item.nextRetryAt || !Number.isFinite(Date.parse(item.nextRetryAt)) || Date.parse(item.nextRetryAt) <= now));
+    return { total: operations.length, due: due.length, waiting: waiting.length, blocked: blocked.length, nextRetryAt: waiting.map(item => item.nextRetryAt).sort()[0] || null };
+  }
+  async function recoverPendingOperations() {
+    if (!connected()) return { ok: false, reason: 'Inicie sessão na empresa correspondente.', plan: pendingRecoveryPlan() };
+    if (navigator.onLine === false) return { ok: false, reason: 'O dispositivo continua sem internet. As operações permanecem guardadas.', plan: pendingRecoveryPlan() };
+    if (activeSyncConflict()) return { ok: false, reason: 'Resolva primeiro o conflito entre versões.', plan: pendingRecoveryPlan() };
+    if (recoveryBusy) return { ok: false, reason: 'A recuperação já está em execução.', plan: pendingRecoveryPlan() };
+    const before = pendingRecoveryPlan();
+    if (!before.due) return { ok: before.total === 0, reason: before.blocked ? 'Existem operações bloqueadas que precisam de correcção.' : before.waiting ? 'As operações aguardam o intervalo de segurança.' : 'Não existem operações prontas para recuperar.', plan: before, pending: before.total, operations: queueDiagnostics() };
+    recoveryBusy = true;
+    try {
+      // Não limpa nextRetryAt: apenas envia itens cujo intervalo já terminou.
+      const stateOk = await flushPendingState();
+      if (stateOk) await flushPendingSales();
+      await flushPendingSaleUpdates();
+      await flushPendingBackupAudit();
+      const operations = queueDiagnostics();
+      const plan = pendingRecoveryPlan();
+      return { ok: operations.length === 0, pending: operations.length, operations, plan, reason: operations.length ? 'A recuperação terminou; algumas operações continuam pendentes ou bloqueadas.' : 'Operações pendentes recuperadas com sucesso.' };
+    } finally { recoveryBusy = false; }
+  }
+  function bindRecoveryListeners() {
+    if (recoveryListenersBound || typeof window.addEventListener !== 'function') return;
+    recoveryListenersBound = true;
+    window.addEventListener('online', () => { if (connected()) recoverPendingOperations().catch(error => emitStatus('pending', `Recuperação automática pendente: ${getErrorMessage(error)}`)); });
+  }
   async function retryPendingOperations() {
     if (!connected()) return { ok: false, reason: 'Inicie sessão na empresa correspondente.' };
     if (navigator.onLine === false) return { ok: false, reason: 'O dispositivo continua sem internet.' };
     if (activeSyncConflict()) return { ok: false, reason: 'Resolva primeiro o conflito entre versões.' };
-    savePendingStateChanges(pendingStateChanges().map(item => ownsQueueItem(item) ? { ...item, nextRetryAt: null } : item));
-    savePendingSales(pendingSales().map(item => ownsQueueItem(item) ? { ...item, nextRetryAt: null } : item));
-    savePendingSaleUpdates(pendingSaleUpdates().map(item => ownsQueueItem(item) ? { ...item, nextRetryAt: null } : item));
+    const blocked = queueDiagnostics().filter(item => item.retryable === false);
+    savePendingStateChanges(pendingStateChanges().map(item => ownsQueueItem(item) && queueItemRetryable(item) ? { ...item, nextRetryAt: null } : item));
+    savePendingSales(pendingSales().map(item => ownsQueueItem(item) && queueItemRetryable(item) ? { ...item, nextRetryAt: null } : item));
+    savePendingSaleUpdates(pendingSaleUpdates().map(item => ownsQueueItem(item) && queueItemRetryable(item) ? { ...item, nextRetryAt: null } : item));
+    if (blocked.length) return { ok: false, reason: `${blocked.length} operação(ões) bloqueada(s) por erro não recuperável. ${blocked[0].guidance || 'Corrija a causa indicada antes de tentar novamente.'}`, pending: queueDiagnostics().length, operations: queueDiagnostics() };
     const stateOk = await flushPendingState();
     const auditOk = await flushPendingBackupAudit();
     if (!stateOk) {
@@ -572,7 +638,7 @@ window.VendaMaisCloud = (() => {
     if (!connected()) return { ok: true, localOnly: true };
     if (navigator.onLine === false) {
       const queued = pendingSaleUpdates().filter(item => item.companyId !== companyId || item.sale?.id !== sale.id || (item.userId && item.userId !== authUserId));
-      queued.push({ id: `sale_update_${sale.id}`, companyId, userId: authUserId, sale: clone(sale), queuedAt: new Date().toISOString(), attempts: 0, lastError: '', nextRetryAt: null }); savePendingSaleUpdates(queued);
+      queued.push({ id: `sale_update_${sale.id}`, companyId, userId: authUserId, sale: clone(sale), queuedAt: new Date().toISOString(), attempts: 0, lastError: '', nextRetryAt: null }); savePendingSaleUpdates(queued); recordOperationEvent('Actualização de venda', sale.id, 'guardada');
       emitStatus('pending', 'Actualização financeira guardada para sincronização.');
       return { ok: true, queued: true };
     }
@@ -583,7 +649,8 @@ window.VendaMaisCloud = (() => {
       return { ok: true, queued: false };
     } catch (error) {
       const queued = pendingSaleUpdates().filter(item => item.companyId !== companyId || item.sale?.id !== sale.id || (item.userId && item.userId !== authUserId));
-      queued.push({ id: `sale_update_${sale.id}`, companyId, userId: authUserId, sale: clone(sale), queuedAt: new Date().toISOString(), attempts: 1, lastError: safeError(error), lastAttemptAt: new Date().toISOString(), nextRetryAt: new Date(Date.now() + retryDelay(1)).toISOString() }); savePendingSaleUpdates(queued);
+      const failure = classifySyncFailure(error);
+      queued.push({ id: `sale_update_${sale.id}`, companyId, userId: authUserId, sale: clone(sale), queuedAt: new Date().toISOString(), attempts: 1, lastError: safeError(error), failureCategory: failure.category, retryable: failure.retryable, failureGuidance: failure.guidance, lastAttemptAt: new Date().toISOString(), nextRetryAt: failure.retryable ? new Date(Date.now() + retryDelay(1)).toISOString() : null }); savePendingSaleUpdates(queued);
       emitStatus('pending', `Actualização financeira guardada para sincronização: ${getErrorMessage(error)}`);
       return { ok: true, queued: true };
     }
@@ -696,7 +763,7 @@ window.VendaMaisCloud = (() => {
     let remaining = all.filter(item => !ownsQueueItem(item));
     for (let index = 0; index < mine.length; index++) {
       const item = mine[index];
-      if (item.nextRetryAt && Date.parse(item.nextRetryAt) > Date.now()) { remaining.push(...mine.slice(index)); break; }
+      if (!queueItemRetryable(item) || (item.nextRetryAt && Date.parse(item.nextRetryAt) > Date.now())) { remaining.push(...mine.slice(index)); break; }
       try {
         const attemptedAt = new Date().toISOString();
         saveAuditMetric('vendamais_backup_audit_last_attempt_v1', attemptedAt);
@@ -711,9 +778,10 @@ window.VendaMaisCloud = (() => {
       } catch (error) {
         const attempts = Number(item.attempts || 0) + 1;
         const message = safeError(error);
+        const failure = classifySyncFailure(error);
         saveAuditMetric('vendamais_backup_audit_last_attempt_v1', new Date().toISOString());
         saveAuditMetric('vendamais_backup_audit_last_error_v1', message);
-        remaining.push({ ...item, attempts, lastError: message, lastAttemptAt: new Date().toISOString(), nextRetryAt: new Date(Date.now() + retryDelay(attempts)).toISOString() }, ...mine.slice(index + 1));
+        remaining.push({ ...item, attempts, lastError: message, failureCategory: failure.category, retryable: failure.retryable, failureGuidance: failure.guidance, lastAttemptAt: new Date().toISOString(), nextRetryAt: failure.retryable ? new Date(Date.now() + retryDelay(attempts)).toISOString() : null }, ...mine.slice(index + 1));
         break;
       }
     }
@@ -777,6 +845,6 @@ window.VendaMaisCloud = (() => {
     setHooks(nextHooks) { hooks = { ...hooks, ...nextHooks }; hooks.onStatus?.(currentStatus); hooks.onPending?.(pendingCount()); },
     configure, prepare, signIn, bootstrap, signOut, clearConfig, scheduleSave, saveNow, recordSale, updateSale, createFiscalRecord, flushPendingSales, flushPendingState,
     resetPassword, clearBusinessData, resetFinancialDiary, requestAccess, inviteStaff, invitations, accessRequests, reviewAccess, requestDiscount, discountRequests, reviewDiscountRequest, auditEvents, recordBackupAuditEvent, flushPendingBackupAudit, backups, backupDetails, companyDevices, registerDeviceHeartbeat,
-    configured, connected, pendingCount, pendingOperations: queueDiagnostics, syncOverview, retryPendingOperations, syncConflict: () => { const conflict = activeSyncConflict(); return conflict ? clone(conflict) : null; }, status: () => currentStatus, config: () => config
+    configured, connected, pendingCount, pendingOperations: queueDiagnostics, syncOverview, retryPendingOperations, recoverPendingOperations, pendingRecoveryPlan, syncConflict: () => { const conflict = activeSyncConflict(); return conflict ? clone(conflict) : null; }, status: () => currentStatus, config: () => config
   };
 })();

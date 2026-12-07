@@ -2855,7 +2855,7 @@ function updateCloudUi(status = window.VendaMaisCloud?.status?.()) {
   if (retryButton) retryButton.hidden = !pendingOps.length || !window.VendaMaisCloud?.connected?.();
   if (hint) {
     const base = status.kind === 'online' ? 'A empresa está ligada: as vendas entram no livro central e os relatórios são partilhados pelas lojas.' : status.kind === 'pending' ? `${status.message}. Não apague os dados deste navegador até a nuvem indicar Online.` : status.kind === 'syncing' ? 'A actualizar os dados partilhados…' : status.kind === 'error' ? `${status.message} Os dados locais foram mantidos; reveja a ligação antes de continuar a vender.` : status.kind === 'conflict' ? `${status.message} Não escolha nem apague versões sem revisão.` : 'Ligue uma base de dados segura para que todas as lojas trabalhem sobre os mesmos dados.';
-    const diagnostics = pendingOps.length ? ` ${pendingOps.length} operação(ões) pendente(s): ${pendingOps.map(item => `${item.type} (${item.attempts} tentativa(s)${item.lastError ? `; último erro: ${item.lastError}` : ''})`).join(' · ')}.` : '';
+    const diagnostics = pendingOps.length ? ` ${pendingOps.length} operação(ões) pendente(s): ${pendingOps.map(item => `${item.type} (${item.attempts} tentativa(s)${item.failureCategory ? `; categoria: ${item.failureCategory}` : ''}${item.retryable === false ? '; bloqueada até correcção' : ''}${item.lastError ? `; último erro: ${item.lastError}` : ''}${item.guidance ? `; ${item.guidance}` : ''})`).join(' · ')}.` : '';
     hint.textContent = base + diagnostics;
   }
   const overview = window.VendaMaisCloud?.syncOverview?.();
@@ -2872,6 +2872,8 @@ function updateCloudUi(status = window.VendaMaisCloud?.status?.()) {
     if (auditError) { auditError.hidden = !overview.audit?.lastError; auditError.textContent = overview.audit?.lastError ? `Última falha no envio da auditoria: ${overview.audit.lastError}` : ''; }
     if (device) device.textContent = `Este dispositivo · ${overview.deviceId}`;
     if (history) history.innerHTML = overview.history.length ? overview.history.map(item => `<li><span class="sync-history-dot ${item.kind}"></span><span><b>${escapeHtml(item.message || item.kind)}</b><small>${new Date(item.at).toLocaleString('pt-PT')}</small></span></li>`).join('') : '<li>Sem actividade registada.</li>';
+    const operationHistory = $('#syncOperationHistoryList');
+    if (operationHistory) operationHistory.innerHTML = (overview.operationHistory || []).length ? overview.operationHistory.map(item => `<li><span class="sync-history-dot ${item.status === 'sincronizada' ? 'online' : item.status === 'falhou' ? 'error' : 'pending'}"></span><span><b>${escapeHtml(item.type)} · ${escapeHtml(item.status)}</b><small>${new Date(item.at).toLocaleString('pt-PT')} · ID ${escapeHtml(item.id)} · ${Number(item.attempts || 0)} tentativa(s)${item.category ? ` · ${escapeHtml(item.category)}` : ''}${item.error ? ` · ${escapeHtml(item.error)}` : ''}</small></span></li>`).join('') : '<li>Sem operações registadas.</li>';
     if (conflict) { conflict.hidden = !overview.conflict; conflict.textContent = overview.conflict ? `Existe um conflito por rever. Revisão base: ${overview.conflict.baseRevision ?? '—'} · revisão remota: ${overview.conflict.remoteRevision ?? '—'}. As versões continuam preservadas.` : ''; }
   }
 }

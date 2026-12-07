@@ -31,7 +31,7 @@ test('Etapa 13: entrega só envia eventos da empresa e sessão actualmente auten
 test('Etapa 13: falhas mantêm fila e aplicam espera progressiva', () => {
   const fn = cloud.slice(cloud.indexOf('async function flushPendingBackupAudit'), cloud.indexOf('async function backups'));
   assert.match(fn, /attempts = Number\(item\.attempts \|\| 0\) \+ 1/);
-  assert.match(fn, /nextRetryAt: new Date\(Date\.now\(\) \+ retryDelay\(attempts\)\)/);
+  assert.match(fn, /nextRetryAt: failure\.retryable \? new Date\(Date\.now\(\) \+ retryDelay\(attempts\)\)/);
   assert.match(fn, /savePendingBackupAudit\(remaining\)/);
 });
 
