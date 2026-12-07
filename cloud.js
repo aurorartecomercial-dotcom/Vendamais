@@ -619,10 +619,36 @@ window.VendaMaisCloud = (() => {
     return data || [];
   }
   async function backups() {
-    if (!connected()) return [];
+    if (!connected()) throw new Error('Inicie sessão online para consultar as cópias centrais.');
     const { data, error } = await client.from('business_backups').select('id, created_at').order('created_at', { ascending: false }).limit(30);
     if (error) throw error;
     return data || [];
+  }
+  async function backupDetails(backupId) {
+    if (!connected()) throw new Error('Inicie sessão online para descarregar uma cópia central.');
+    const id = String(backupId || '').trim();
+    if (!id) throw new Error('Identificador da cópia inválido.');
+    const { data: backup, error } = await client.from('business_backups').select('id, created_at, state').eq('id', id).maybeSingle();
+    if (error) throw error;
+    if (!backup?.state) throw new Error('A cópia central não foi encontrada ou não está acessível à sua conta.');
+    // O estado geral guarda as vendas fora do JSON para evitar conflitos entre lojas.
+    // Reconstituímos o livro até à data da cópia; não afirmamos que alterações
+    // posteriores feitas em vendas antigas tenham histórico de versões.
+    const sales = [];
+    const pageSize = 1000;
+    for (let from = 0; ; from += pageSize) {
+      const to = from + pageSize - 1;
+      const { data: rows, error: salesError } = await client.from('sales_ledger')
+        .select('sale_data, occurred_at').lte('occurred_at', backup.created_at)
+        .order('occurred_at', { ascending: true }).range(from, to);
+      if (salesError) throw salesError;
+      for (const row of rows || []) if (row.sale_data) sales.push(clone(row.sale_data));
+      if (!rows || rows.length < pageSize) break;
+    }
+    const state = clone(backup.state);
+    state.sales = sales;
+    state.users = (state.users || []).map(user => ({ ...user, pinMustChange: true }));
+    return { id: backup.id, createdAt: backup.created_at, state, salesCount: sales.length };
   }
   async function resetFinancialDiary() {
     if (!connected()) throw new Error('Inicie sessão online como administrador.');
@@ -645,7 +671,7 @@ window.VendaMaisCloud = (() => {
   return {
     setHooks(nextHooks) { hooks = { ...hooks, ...nextHooks }; hooks.onStatus?.(currentStatus); },
     configure, prepare, signIn, bootstrap, signOut, clearConfig, scheduleSave, saveNow, recordSale, updateSale, createFiscalRecord, flushPendingSales, flushPendingState,
-    resetPassword, clearBusinessData, resetFinancialDiary, requestAccess, inviteStaff, invitations, accessRequests, reviewAccess, requestDiscount, discountRequests, reviewDiscountRequest, auditEvents, backups,
+    resetPassword, clearBusinessData, resetFinancialDiary, requestAccess, inviteStaff, invitations, accessRequests, reviewAccess, requestDiscount, discountRequests, reviewDiscountRequest, auditEvents, backups, backupDetails,
     configured, connected, pendingCount, pendingOperations: queueDiagnostics, syncOverview, retryPendingOperations, syncConflict: () => { const conflict = activeSyncConflict(); return conflict ? clone(conflict) : null; }, status: () => currentStatus, config: () => config
   };
 })();

@@ -2191,6 +2191,45 @@ function autoBackupTransaction(mode, operation) {
     tx.onabort = () => reject(tx.error || new Error('Operação de cópia cancelada.'));
   }));
 }
+function automaticBackupIntegritySource(record) {
+  return JSON.stringify({
+    day: record.day,
+    createdAt: record.createdAt,
+    company: record.company,
+    productCount: Number(record.productCount || 0),
+    saleCount: Number(record.saleCount || 0),
+    payload: record.payload
+  });
+}
+async function calculateAutomaticBackupChecksum(record) {
+  if (!globalThis.crypto?.subtle || typeof TextEncoder === 'undefined') throw new Error('Este navegador não disponibiliza SHA-256. Abra o VendaMais numa ligação segura (HTTPS) para verificar as cópias.');
+  const bytes = new TextEncoder().encode(automaticBackupIntegritySource(record));
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return `sha256:${Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')}`;
+}
+async function calculateBackupPayloadChecksum(payload) {
+  if (!globalThis.crypto?.subtle || typeof TextEncoder === 'undefined') throw new Error('Este navegador não disponibiliza SHA-256. Abra o VendaMais numa ligação segura (HTTPS) para verificar as cópias.');
+  const copy = JSON.parse(JSON.stringify(payload));
+  if (copy.backupInfo) delete copy.backupInfo.integrity;
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(copy)));
+  return `sha256:${Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')}`;
+}
+async function verifyImportedBackupIntegrity(payload) {
+  const integrity = payload?.backupInfo?.integrity;
+  if (!integrity) return { status: 'legacy', verified: false, message: 'Ficheiro antigo sem checksum. A estrutura será validada, mas não é possível confirmar criptograficamente se foi alterado.' };
+  if (integrity.algorithm !== 'SHA-256' || integrity.scope !== 'payload-json' || !/^sha256:[a-f0-9]{64}$/i.test(integrity.checksum || '')) return { status: 'invalid', verified: false, message: 'O marcador de integridade do ficheiro é inválido ou não é suportado.' };
+  const actual = await calculateBackupPayloadChecksum(payload);
+  if (actual !== integrity.checksum.toLowerCase()) return { status: 'corrupt', verified: false, message: 'O checksum SHA-256 do ficheiro não corresponde. O restauro foi bloqueado.' };
+  return { status: 'valid', verified: true, message: 'Checksum SHA-256 do ficheiro confirmado.' };
+}
+async function verifyAutomaticBackupIntegrity(record) {
+  if (!record || !record.payload) throw new Error('A cópia não contém dados para verificar.');
+  if (!record.integrity?.algorithm || !record.integrity?.checksum) return { status: 'legacy', verified: false, message: 'Cópia antiga: não possui checksum SHA-256. A estrutura ainda será validada, mas não é possível confirmar se foi alterada.' };
+  if (record.integrity.algorithm !== 'SHA-256' || !/^sha256:[a-f0-9]{64}$/i.test(record.integrity.checksum)) return { status: 'invalid', verified: false, message: 'Os dados de integridade da cópia estão inválidos.' };
+  const actual = await calculateAutomaticBackupChecksum(record);
+  if (actual !== record.integrity.checksum.toLowerCase()) return { status: 'corrupt', verified: false, message: 'A verificação SHA-256 falhou. A cópia pode estar corrompida ou ter sido modificada. A recuperação foi bloqueada.' };
+  return { status: 'valid', verified: true, message: 'Integridade confirmada: checksum SHA-256 válido.' };
+}
 async function scheduleAutomaticBackup() {
   if (scheduleAutomaticBackup.running) return;
   scheduleAutomaticBackup.running = true;
@@ -2200,6 +2239,8 @@ async function scheduleAutomaticBackup() {
     if (existing) return;
     const payload = backupPayload(data);
     const record = { day, createdAt: new Date().toISOString(), company: String(data.settings?.company || 'Empresa'), productCount: (data.products || []).length, saleCount: (data.sales || []).length, payload };
+    const checksum = await calculateAutomaticBackupChecksum(record);
+    record.integrity = { algorithm: 'SHA-256', checksum, createdAt: new Date().toISOString() };
     await autoBackupTransaction('readwrite', store => store.put(record));
     const all = await autoBackupTransaction('readonly', store => store.getAll());
     const keep = new Set((all || []).sort((a, b) => b.day.localeCompare(a.day)).slice(0, AUTO_BACKUP_RETENTION_DAYS).map(item => item.day));
@@ -2222,17 +2263,23 @@ async function previewAutomaticBackup(day) {
   try {
     const record = await autoBackupTransaction('readonly', store => store.get(day));
     if (!record?.payload) return notify('Esta cópia já não está disponível.');
+    const integrity = await verifyAutomaticBackupIntegrity(record);
+    if (integrity.status === 'corrupt' || integrity.status === 'invalid') throw new Error(integrity.message);
     validateBackupPayload(record.payload);
     const candidate = record.payload;
     const warnings = assessBackupRestore(candidate, data);
+    if (integrity.status === 'legacy') warnings.unshift(integrity.message);
     const created = record.createdAt ? new Date(record.createdAt) : new Date(`${day}T00:00:00`);
     const createdLabel = Number.isNaN(created.getTime()) ? day : new Intl.DateTimeFormat('pt-PT', { dateStyle: 'medium', timeStyle: 'short' }).format(created);
     const sections = ['products', 'sales', 'purchases', 'customers', 'suppliers', 'movements', 'expenses', 'receipts', 'journalEntries', 'cashSessions', 'employees', 'assets', 'contracts'];
     const sectionSummary = sections.filter(key => Array.isArray(candidate[key]) && candidate[key].length).map(key => `${candidate[key].length} ${key}`).join(' · ') || 'Sem registos nas secções resumidas';
+    const integrityMarkup = integrity.verified
+      ? `<div class="backup-restore-ok"><b>Integridade confirmada</b><p>${escapeHtml(integrity.message)}</p></div>`
+      : `<div class="backup-restore-warning"><b>Verificação limitada</b><p>${escapeHtml(integrity.message)}</p></div>`;
     const warningMarkup = warnings.length
       ? `<div class="backup-restore-warning"><b>Atenção: diferenças detectadas</b><p>${warnings.map(escapeHtml).join('<br>')}</p></div>`
       : '<div class="backup-restore-ok">A validação estrutural passou e não foram detectados alertas de volume.</div>';
-    openModal(`${modalHeader('Análise da cópia automática', 'Esta análise não altera os dados actuais.')}<div class="audit-list"><div class="audit-row"><div><b>Data da cópia</b><span>${escapeHtml(createdLabel)}</span></div></div><div class="audit-row"><div><b>Empresa</b><span>${escapeHtml(candidate.settings?.company || record.company || 'Empresa')}</span></div></div><div class="audit-row"><div><b>Conteúdo</b><span>${Number(candidate.products?.length || 0)} produtos · ${Number(candidate.sales?.length || 0)} vendas · ${Number(candidate.purchases?.length || 0)} compras</span><span>${escapeHtml(sectionSummary)}</span></div></div></div>${warningMarkup}<p class="modal-note">Ao recuperar, os dados actuais serão substituídos pelos dados desta cópia. O VendaMais tentará descarregar primeiro uma cópia de segurança do estado actual. PINs não estão incluídos nas cópias.</p><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Cancelar</button><button class="btn primary" type="button" data-restore-auto-backup-confirm="${escapeHtml(day)}">Confirmar recuperação</button></div>`);
+    openModal(`${modalHeader('Análise da cópia automática', 'Esta análise não altera os dados actuais.')}<div class="audit-list"><div class="audit-row"><div><b>Data da cópia</b><span>${escapeHtml(createdLabel)}</span></div></div><div class="audit-row"><div><b>Empresa</b><span>${escapeHtml(candidate.settings?.company || record.company || 'Empresa')}</span></div></div><div class="audit-row"><div><b>Conteúdo</b><span>${Number(candidate.products?.length || 0)} produtos · ${Number(candidate.sales?.length || 0)} vendas · ${Number(candidate.purchases?.length || 0)} compras</span><span>${escapeHtml(sectionSummary)}</span></div></div></div>${integrityMarkup}${warningMarkup}<p class="modal-note">Ao recuperar, os dados actuais serão substituídos pelos dados desta cópia. O VendaMais tentará descarregar primeiro uma cópia de segurança do estado actual. PINs não estão incluídos nas cópias.</p><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Cancelar</button><button class="btn primary" type="button" data-restore-auto-backup-confirm="${escapeHtml(day)}">Confirmar recuperação</button></div>`);
   } catch (error) {
     notify(error.message || 'Não foi possível analisar esta cópia automática.');
   }
@@ -2242,9 +2289,12 @@ async function restoreAutomaticBackup(day) {
   try {
     const record = await autoBackupTransaction('readonly', store => store.get(day));
     if (!record?.payload) return notify('Esta cópia já não está disponível. Actualize a lista e tente novamente.');
+    const integrity = await verifyAutomaticBackupIntegrity(record);
+    if (integrity.status === 'corrupt' || integrity.status === 'invalid') throw new Error(integrity.message);
     const candidate = record.payload;
     validateBackupPayload(candidate);
     const warnings = assessBackupRestore(candidate, data);
+    if (integrity.status === 'legacy') warnings.unshift(integrity.message);
     const company = String(candidate.settings?.company || record.company || 'Empresa sem nome');
     const warningText = warnings.length ? `\n\nATENÇÃO — foram encontrados estes riscos:\n• ${warnings.join('\n• ')}` : '';
     if (!confirm(`Vai recuperar a cópia de ${day} da empresa “${company}”. Os dados actuais serão substituídos.${warningText}\n\nConfirma que pretende continuar?`)) return;
@@ -2279,8 +2329,15 @@ async function downloadAutomaticBackup(day) {
   try {
     const record = await autoBackupTransaction('readonly', store => store.get(day));
     if (!record?.payload) return notify('Esta cópia já não está disponível.');
-    download(`vendamais-copia-automatica-${day}.json`, new Blob([JSON.stringify(record.payload, null, 2)], { type: 'application/json' }));
-    notify(`Cópia de ${day} preparada para descarregar.`);
+    const integrity = await verifyAutomaticBackupIntegrity(record);
+    if (integrity.status === 'corrupt' || integrity.status === 'invalid') throw new Error(integrity.message);
+    const exportPayload = JSON.parse(JSON.stringify(record.payload));
+    if (integrity.verified) {
+      const payloadChecksum = await calculateBackupPayloadChecksum(exportPayload);
+      exportPayload.backupInfo = { ...(exportPayload.backupInfo || {}), integrity: { algorithm: 'SHA-256', checksum: payloadChecksum, scope: 'payload-json' } };
+    }
+    download(`vendamais-copia-automatica-${day}.json`, new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' }));
+    notify(integrity.verified ? `Cópia de ${day} verificada e preparada para descarregar.` : `Cópia antiga de ${day} descarregada sem confirmação criptográfica.`);
   } catch (error) { notify(error.message || 'Não foi possível descarregar a cópia.'); }
 }
 
@@ -2331,14 +2388,17 @@ function restore(file) {
   if (file.size > 25 * 1024 * 1024) { notify('O ficheiro excede o limite de 25 MB.'); return; }
   if (file.size === 0) { notify('O ficheiro está vazio. Escolha uma cópia válida.'); return; }
   const reader = new FileReader();
-  reader.onload = event => {
+  reader.onload = async event => {
     try {
       const candidate = JSON.parse(event.target.result);
+      const integrity = await verifyImportedBackupIntegrity(candidate);
+      if (integrity.status === 'corrupt' || integrity.status === 'invalid') throw new Error(integrity.message);
       validateBackupPayload(candidate);
       const productCount = candidate.products.length;
       const saleCount = candidate.sales.length;
       const company = String(candidate.settings.company || 'Empresa sem nome');
       const warnings = assessBackupRestore(candidate, data);
+      if (integrity.status === 'legacy') warnings.unshift(integrity.message);
       const warningText = warnings.length ? `\n\nATENÇÃO — foram encontrados estes riscos:\n• ${warnings.join('\n• ')}\n\nSó continue se tiver a certeza de que esta é a cópia correcta.` : '';
       if (!confirm(`Vai substituir os dados actuais pela cópia da empresa “${company}” (${productCount} produtos e ${saleCount} vendas).${warningText}\n\nAntes da substituição, o VendaMais vai descarregar uma cópia dos dados actuais. Confirma que pretende continuar?`)) return;
       if (warnings.length && !confirm('CONFIRMAÇÃO ADICIONAL: compreendeu os avisos? A restauração substitui os dados actuais e pode fazer desaparecer registos que não existam nesta cópia. Pretende mesmo continuar?')) return;
@@ -2643,10 +2703,34 @@ function cloudInviteStaffModal() {
   });
 }
 async function cloudBackupModal() {
+  if (!canManage()) return notify('Apenas administradores e gerentes podem consultar cópias online.');
   try {
     const backups = await window.VendaMaisCloud.backups();
-    openModal(`${modalHeader('Cópias automáticas online', 'A primeira alteração de cada dia cria uma cópia central para recuperação.')}<div class="audit-list">${backups.length ? backups.map(item => `<div class="audit-row"><div><b>Cópia central</b><span>Estado completo da empresa guardado automaticamente.</span></div><small>${fullDate(item.created_at)}</small></div>`).join('') : '<div class="empty-state">Ainda não há cópias online. A primeira venda ou alteração sincronizada cria uma.</div>'}</div><div class="modal-footer"><button class="btn primary" type="button" data-close-modal>Fechar</button></div>`);
+    const rows = backups.length ? backups.map(item => `<div class="audit-row"><div><b>Cópia central</b><span>Estado geral guardado no Supabase · ID ${escapeHtml(String(item.id).slice(0, 8))}</span></div><div class="backup-row-actions"><small>${fullDate(item.created_at)}</small><button class="btn secondary" type="button" data-download-cloud-backup="${escapeHtml(item.id)}">Descarregar</button></div></div>`).join('') : '<div class="empty-state">Ainda não há cópias online. A primeira venda ou alteração sincronizada cria uma.</div>';
+    openModal(`${modalHeader('Cópias automáticas online', 'Guardadas centralmente no Supabase, separadas das cópias locais.')}<div class="audit-list">${rows}</div><p class="modal-note">A cópia central contém o estado geral e o livro de vendas até à data registada. As vendas são mantidas numa tabela separada. Alterações feitas posteriormente a vendas antigas não têm histórico de versões nesta cópia. O descarregamento não altera nem recupera os dados.</p><div class="modal-footer"><button class="btn primary" type="button" data-close-modal>Fechar</button></div>`);
   } catch (error) { notify(error.message || 'Não foi possível carregar as cópias online.'); }
+}
+async function downloadCloudBackup(backupId, button) {
+  if (!canManage()) return notify('Apenas administradores e gerentes podem descarregar cópias online.');
+  try {
+    if (button) button.disabled = true;
+    const remote = await window.VendaMaisCloud.backupDetails(backupId);
+    const payload = remote.state;
+    payload.backupInfo = {
+      format: 'VendaMais Backup', version: 1, createdAt: remote.createdAt,
+      source: 'Supabase business_backups', cloudBackupId: remote.id,
+      cloudSalesCount: remote.salesCount,
+      pinPolicy: 'PINs não incluídos; cada utilizador deverá definir um novo PIN.',
+      limitations: 'As vendas foram reconstituídas do livro central até à data da cópia. Alterações posteriores a vendas antigas não possuem histórico de versões nesta cópia.'
+    };
+    const checksum = await calculateBackupPayloadChecksum(payload);
+    payload.backupInfo.integrity = { algorithm: 'SHA-256', checksum, scope: 'payload-json' };
+    const stamp = String(remote.createdAt || '').slice(0, 10) || dateISO();
+    download(`vendamais-copia-online-${stamp}.json`, new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+    notify(`Cópia online descarregada e verificada. ${remote.salesCount} vendas incluídas.`);
+  } catch (error) {
+    notify(error.message || 'Não foi possível descarregar a cópia online.');
+  } finally { if (button) button.disabled = false; }
 }
 function cloudModal() {
   const cloud = window.VendaMaisCloud; const config = cloud.config?.(); const connected = cloud.connected?.();
@@ -2778,6 +2862,7 @@ document.addEventListener('click', event => {
   if (event.target.closest('#savePgcaMapping')) return savePgcaMapping();
   if (event.target.closest('#backupData')) return backup();
   if (event.target.closest('#automaticBackups')) return automaticBackupModal();
+  const cloudBackupDownload = event.target.closest('[data-download-cloud-backup]'); if (cloudBackupDownload) return downloadCloudBackup(cloudBackupDownload.dataset.downloadCloudBackup, cloudBackupDownload);
   const autoBackupPreview = event.target.closest('[data-preview-auto-backup]'); if (autoBackupPreview) return previewAutomaticBackup(autoBackupPreview.dataset.previewAutoBackup);
   const autoBackupRestore = event.target.closest('[data-restore-auto-backup-confirm]'); if (autoBackupRestore) return restoreAutomaticBackup(autoBackupRestore.dataset.restoreAutoBackupConfirm);
   const autoBackupDownload = event.target.closest('[data-download-auto-backup]'); if (autoBackupDownload) return downloadAutomaticBackup(autoBackupDownload.dataset.downloadAutoBackup);
