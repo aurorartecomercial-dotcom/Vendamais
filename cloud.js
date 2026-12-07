@@ -318,7 +318,7 @@ window.VendaMaisCloud = (() => {
   }
   async function companyDevices() {
     if (!connected()) throw new Error('Inicie sessão online para consultar os dispositivos.');
-    const { data, error } = await client.rpc('list_vendamais_company_devices');
+    const { data, error } = await client.rpc('list_vendamais_devices');
     if (error) throw error;
     return Array.isArray(data) ? data : (Array.isArray(data?.devices) ? data.devices : []);
   }

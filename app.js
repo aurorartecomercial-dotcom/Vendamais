@@ -2654,25 +2654,82 @@ function integrationsModal() {
   $('#integrationsForm').addEventListener('submit', event => { event.preventDefault(); const values = new FormData(event.currentTarget); Object.keys(data.integrations).forEach(key => { data.integrations[key] = values.has(key); }); audit('Integrações actualizadas', 'Preferências operacionais alteradas'); saveData(); closeModal(); notify('Preferências de integração guardadas.'); });
 }
 
+function devicePresenceStatus(device, now = Date.now()) {
+  const seen = Date.parse(device.last_seen_at || '');
+  const age = Number.isFinite(seen) ? Math.max(0, now - seen) : Infinity;
+  if (age <= 3 * 60 * 1000) return { key: 'active', label: 'Activo agora', tone: 'online', seen };
+  if (age <= 30 * 60 * 1000) return { key: 'recent', label: 'Visto recentemente', tone: 'pending', seen };
+  return { key: 'offline', label: 'Sem contacto recente', tone: 'offline', seen };
+}
+
+function companyDevicesMarkup(devices, filter = 'all', search = '') {
+  const now = Date.now();
+  const normalizedSearch = String(search || '').trim().toLocaleLowerCase('pt');
+  const enriched = devices.map(device => ({ device, presence: devicePresenceStatus(device, now), pending: Math.max(0, Number(device.pending_count || 0)) }));
+  const activeCount = enriched.filter(item => item.presence.key === 'active').length;
+  const pendingCount = enriched.filter(item => item.pending > 0).length;
+  const filtered = enriched.filter(({ device, presence, pending }) => {
+    if (filter === 'active' && presence.key !== 'active') return false;
+    if (filter === 'recent' && presence.key !== 'recent') return false;
+    if (filter === 'offline' && presence.key !== 'offline') return false;
+    if (filter === 'pending' && pending === 0) return false;
+    const haystack = [device.user_name, device.role, device.device_label, device.device_id].join(' ').toLocaleLowerCase('pt');
+    return !normalizedSearch || haystack.includes(normalizedSearch);
+  }).sort((a, b) => (b.presence.seen || 0) - (a.presence.seen || 0));
+  const cards = filtered.map(({ device, presence, pending }) => {
+    const lastSeen = Number.isFinite(presence.seen) ? new Date(presence.seen).toLocaleString('pt-PT') : '—';
+    const lastSync = device.last_sync_at && Number.isFinite(Date.parse(device.last_sync_at)) ? new Date(device.last_sync_at).toLocaleString('pt-PT') : 'Ainda não confirmada';
+    return `<article class="device-presence-card"><div class="device-presence-head"><div><b>${escapeHtml(device.device_label || 'Dispositivo')}</b><small>${escapeHtml(device.user_name || 'Utilizador')} · ${escapeHtml(device.role || '')}</small></div><span class="device-presence-status ${presence.tone}">${presence.label}</span></div><div class="device-presence-meta"><span><small>Identificador</small><b>${escapeHtml(device.device_id || '—')}</b></span><span><small>Operações pendentes</small><b>${pending}</b></span><span><small>Último contacto</small><b>${escapeHtml(lastSeen)}</b></span><span><small>Última sincronização confirmada</small><b>${escapeHtml(lastSync)}</b></span></div></article>`;
+  }).join('');
+  const empty = devices.length ? 'Nenhum dispositivo corresponde à pesquisa ou ao filtro seleccionado.' : 'Ainda não existem dispositivos registados. O equipamento aparece depois de iniciar sessão e contactar o Supabase com a migração da Etapa 15 instalada.';
+  return `<div class="device-presence-summary"><div><small>Total registado</small><b>${devices.length}</b></div><div><small>Activos agora</small><b>${activeCount}</b></div><div><small>Com pendências</small><b>${pendingCount}</b></div></div><div class="device-presence-tools"><label class="device-presence-search"><span>Pesquisar dispositivo ou utilizador</span><input type="search" id="devicePresenceSearch" value="${escapeHtml(search)}" placeholder="Nome, navegador ou identificador" autocomplete="off"></label><label class="device-presence-filter"><span>Estado</span><select id="devicePresenceFilter"><option value="all" ${filter === 'all' ? 'selected' : ''}>Todos</option><option value="active" ${filter === 'active' ? 'selected' : ''}>Activos agora</option><option value="recent" ${filter === 'recent' ? 'selected' : ''}>Vistos recentemente</option><option value="offline" ${filter === 'offline' ? 'selected' : ''}>Sem contacto</option><option value="pending" ${filter === 'pending' ? 'selected' : ''}>Com pendências</option></select></label></div><div class="device-presence-list">${cards || `<div class="empty-state">${empty}</div>`}</div><p class="modal-note">“Activo agora” significa que o dispositivo comunicou nos últimos 3 minutos. “Visto recentemente” significa até 30 minutos. A presença é actualizada quando a aplicação comunica com o Supabase; um dispositivo desligado pode continuar listado com o último contacto conhecido.</p>`;
+}
+
 async function companyDevicesModal() {
-  if (!isAdministrator()) return notify('Apenas o administrador pode consultar os dispositivos da empresa.');
+  if (!isAdministrator()) return notify('Apenas o administrador pode consultar os dispositivos.');
   if (!window.VendaMaisCloud?.connected?.()) return notify('Ligue a base online para consultar os dispositivos.');
-  openModal(`${modalHeader('Dispositivos e lojas', 'A carregar os computadores e os últimos registos de sincronização…')}<div class="empty-state">A consultar o registo central…</div>`);
+  let filter = 'all';
+  let search = '';
+  let devices = [];
+  let refreshing = false;
+  openModal(`${modalHeader('Dispositivos do VendaMais', 'A carregar os dispositivos e os últimos registos de sincronização…')}<div class="empty-state">A consultar o registo central…</div>`);
+  const render = (keepSearchFocus = false) => {
+    const modal = $('#modal');
+    if (!modal) return;
+    const focused = keepSearchFocus && document.activeElement?.id === 'devicePresenceSearch';
+    const cursor = focused ? $('#devicePresenceSearch')?.selectionStart : null;
+    modal.innerHTML = `${modalHeader('Dispositivos do VendaMais', `${devices.length} dispositivo(s) registado(s) em todos os utilizadores.`)}${companyDevicesMarkup(devices, filter, search)}<div class="modal-footer"><button class="btn secondary" id="refreshCompanyDevices" type="button" ${refreshing ? 'disabled' : ''}>${refreshing ? 'A actualizar…' : '↻ Actualizar lista'}</button><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`;
+    $('#devicePresenceSearch')?.addEventListener('input', event => {
+      search = event.currentTarget.value;
+      render(true);
+    });
+    $('#devicePresenceFilter')?.addEventListener('change', event => {
+      filter = event.currentTarget.value;
+      render(false);
+    });
+    $('#refreshCompanyDevices')?.addEventListener('click', async () => {
+      refreshing = true;
+      render(false);
+      try {
+        devices = await window.VendaMaisCloud.companyDevices();
+      } catch (error) {
+        notify(`Não foi possível actualizar os dispositivos: ${error.message || 'erro de comunicação'}`);
+      } finally {
+        refreshing = false;
+        render(false);
+      }
+    });
+    if (focused) {
+      const input = $('#devicePresenceSearch');
+      input?.focus();
+      if (Number.isInteger(cursor)) input?.setSelectionRange(cursor, cursor);
+    }
+  };
   try {
-    const devices = await window.VendaMaisCloud.companyDevices();
-    const now = Date.now();
-    const rows = devices.map(device => {
-      const seen = Date.parse(device.last_seen_at || '');
-      const age = Number.isFinite(seen) ? now - seen : Infinity;
-      const status = age <= 3 * 60 * 1000 ? 'Activo agora' : age <= 30 * 60 * 1000 ? 'Visto recentemente' : 'Sem contacto recente';
-      const tone = age <= 3 * 60 * 1000 ? 'online' : age <= 30 * 60 * 1000 ? 'pending' : 'offline';
-      const pending = Number(device.pending_count || 0);
-      return `<article class="device-presence-card"><div class="device-presence-head"><div><b>${escapeHtml(device.device_label || 'Dispositivo')}</b><small>${escapeHtml(device.user_name || 'Utilizador')} · ${escapeHtml(device.role || '')}</small></div><span class="device-presence-status ${tone}">${status}</span></div><div class="device-presence-meta"><span><small>Loja</small><b>${escapeHtml(locationName(device.location_id))}</b></span><span><small>Pendentes</small><b>${pending}</b></span><span><small>Último contacto</small><b>${Number.isFinite(seen) ? new Date(seen).toLocaleString('pt-PT') : '—'}</b></span><span><small>Última sincronização confirmada</small><b>${device.last_sync_at ? new Date(device.last_sync_at).toLocaleString('pt-PT') : 'Ainda não confirmada'}</b></span></div></article>`;
-    }).join('');
-    const content = rows || '<div class="empty-state">Ainda não existem dispositivos registados. O equipamento aparece depois de iniciar sessão e contactar o Supabase com a migração da Etapa 15 instalada.</div>';
-    $('#modal').innerHTML = `${modalHeader('Dispositivos e lojas', `${devices.length} dispositivo(s) registado(s) nesta empresa.`)}<div class="device-presence-list">${content}</div><p class="modal-note">“Activo agora” significa que o dispositivo comunicou nos últimos 3 minutos. A presença é actualizada quando a aplicação sincroniza; um dispositivo desligado pode continuar listado com o último contacto conhecido.</p><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`;
+    devices = await window.VendaMaisCloud.companyDevices();
+    render(false);
   } catch (error) {
-    $('#modal').innerHTML = `${modalHeader('Dispositivos e lojas', 'Não foi possível consultar o registo central.')}<div class="sync-detail">${escapeHtml(error.message || 'Verifique se a migração da Etapa 15 foi aplicada no Supabase.')}</div><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`;
+    $('#modal').innerHTML = `${modalHeader('Dispositivos do VendaMais', 'Não foi possível consultar o registo central.')}<div class="sync-detail">${escapeHtml(error.message || 'Verifique se a migração da Etapa 15 foi aplicada no Supabase.')}</div><div class="modal-footer"><button class="btn secondary" type="button" data-close-modal>Fechar</button></div>`;
   }
 }
 

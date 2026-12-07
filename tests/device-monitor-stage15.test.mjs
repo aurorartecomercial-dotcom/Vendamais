@@ -30,7 +30,7 @@ test('Etapa 15: heartbeat falhado não interrompe operações comerciais', () =>
 
 test('Etapa 15: consulta central de dispositivos usa RPC próprio', () => {
   assert.match(cloud, /async function companyDevices\(\)/);
-  assert.match(cloud, /client\.rpc\('list_vendamais_company_devices'/);
+  assert.match(cloud, /client\.rpc\('list_vendamais_devices'/);
   assert.match(cloud, /companyDevices, registerDeviceHeartbeat/);
 });
 
@@ -44,21 +44,21 @@ test('Etapa 15: painel apresenta estado, loja, pendentes, último contacto e sin
   assert.match(app, /device\.last_seen_at/);
   assert.match(app, /device\.last_sync_at/);
   assert.match(app, /device\.pending_count/);
-  assert.match(app, /locationName\(device\.location_id\)/);
+  assert.match(app, /device\.device_id/);
 });
 
-test('Etapa 15: SQL deriva empresa, utilizador e loja da sessão autenticada', () => {
-  assert.match(sql, /public\.current_company_id\(\)/);
+test('Etapa 15: SQL deriva o utilizador da sessão autenticada e valida perfil activo', () => {
+  assert.doesNotMatch(sql.replace(/^--.*$/gm, ''), /public\.companies|company_id|current_company_id|location_id|full_name|\bactive\b/);
   assert.match(sql, /auth\.uid\(\)/);
-  assert.match(sql, /where id = v_user_id and company_id = v_company_id and active = true/);
-  assert.match(sql, /p\.role = 'Administrador'/);
+  assert.match(sql, /p\.id = v_user_id and coalesce\(p\.ativo, true\) = true/);
+  assert.match(sql, /public\.is_admin\(\)/);
 });
 
-test('Etapa 15: tabela é isolada por empresa e sem acesso directo pelo navegador', () => {
-  assert.match(sql, /unique \(company_id, device_id\)/);
+test('Etapa 15: tabela é isolada por utilizador e sem acesso directo pelo navegador', () => {
+  assert.match(sql, /unique \(user_id, device_id\)/);
   assert.match(sql, /enable row level security/);
   assert.match(sql, /revoke all on public\.vendamais_device_presence from anon, authenticated/);
-  assert.match(sql, /grant execute on function public\.list_vendamais_company_devices\(\) to authenticated/);
+  assert.match(sql, /grant execute on function public\.list_vendamais_devices\(\) to authenticated/);
 });
 
 test('Etapa 15: o painel adapta os cartões a telemóveis', () => {
